@@ -93,6 +93,15 @@ export default function How() {
       </Card>
 
       <Card className="p-5">
+        <h2 className="text-sm font-semibold">Or protect any MCP server with no code changes</h2>
+        <p className="mb-3 mt-1 max-w-3xl text-xs leading-relaxed text-ink-2">
+          Claude Desktop, Cursor, Gemini CLI and VS Code get their tools from MCP servers. The Warden gateway sits in front of any of them. It infers each tool's risk profile
+          from MCP annotations, names and a Gemini classifier, asks the real user for approval through MCP elicitation, and pins the user's request so a hijacked agent can't rewrite its own mandate.
+        </p>
+        <pre className="scrollbar-thin overflow-auto rounded-lg border border-line bg-page/70 p-4 font-mono text-xs leading-relaxed text-ink-2">{`python -m warden.mcp_gateway --config warden.json --log audit.jsonl -- npx -y <any-mcp-server>`}</pre>
+      </Card>
+
+      <Card className="p-5">
         <h2 className="text-sm font-semibold">Limitations</h2>
         <ul className="mt-2 list-disc space-y-1.5 pl-5 text-xs leading-relaxed text-ink-2">
           <li>The arena is a simulated workspace with fictional people and .example domains. Real deployments need real connectors and a real contact directory.</li>

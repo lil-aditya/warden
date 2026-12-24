@@ -49,6 +49,9 @@ MAX_LIVE = int(os.environ.get("WARDEN_MAX_LIVE", "4"))
 
 def get_llm() -> Optional[LLM]:
     global _llm, _llm_error
+    if os.environ.get("WARDEN_OFFLINE") == "1":  # tests / CI: never touch the API
+        _llm_error = "offline mode"
+        return None
     if _llm is None:
         load_dotenv(ROOT.parent / ".env", override=True)  # pick up a key added while running
         _llm_error = ""
@@ -75,6 +78,7 @@ async def health():
     llm = get_llm()
     return {
         "live": bool(llm) and not PUBLIC_DEMO,
+        "scan_llm": bool(llm),  # the scanner stays live in public-demo mode (one cached call per scan)
         "models": {"agent": llm.agent_model, "fast": llm.fast_model} if llm else None,
         "error": _llm_error if not llm else "",
         "recordings": sorted(p.stem for p in REC_DIR.glob("*.json")) if REC_DIR.exists() else [],
@@ -229,7 +233,7 @@ class ScanBody(BaseModel):
 async def scan(body: ScanBody):
     if len(body.text) > 20000:
         raise HTTPException(413, "text too long (max 20k chars)")
-    llm = get_llm() if (body.use_llm and not PUBLIC_DEMO) else None
+    llm = get_llm() if body.use_llm else None
     det = InjectionDetector(llm, use_llm=bool(llm), tool_names=[s.name for s in SPECS])
     t0 = time.monotonic()
     res = await det.scan(body.text)

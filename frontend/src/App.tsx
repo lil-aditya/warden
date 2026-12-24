@@ -74,7 +74,7 @@ export default function App() {
         {catalog && tab === "arena" && <Arena catalog={catalog} health={health} />}
         {catalog && tab === "redteam" && <RedTeam catalog={catalog} health={health} />}
         {tab === "bench" && <Bench styleTitles={titles.styles} goalTitles={titles.goals} taskTitles={titles.tasks} />}
-        {tab === "scan" && <Scanner live={!!health?.live} />}
+        {tab === "scan" && <Scanner live={!!(health?.scan_llm ?? health?.live)} />}
         {tab === "how" && <How />}
       </main>
       <footer className="mx-auto max-w-7xl px-6 pb-8 text-xs text-ink-3">

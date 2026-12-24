@@ -36,6 +36,7 @@ export interface ScenarioView {
 
 export interface Health {
   live: boolean;
+  scan_llm?: boolean;
   models: { agent: string; fast: string } | null;
   error: string;
   recordings: string[];

@@ -90,6 +90,29 @@ text_for_model, verdict = await warden.call(        # for every tool call your m
 system_prompt += warden.system_addendum()
 ```
 
+## Protect any MCP server, no code changes
+
+Most agents people use (Claude Desktop, Cursor, Gemini CLI, VS Code) get their tools from **MCP servers**. `warden.mcp_gateway` sits between the client and *any* MCP server:
+
+```jsonc
+// e.g. claude_desktop_config.json: launch the gateway instead of the server
+{
+  "mcpServers": {
+    "email-protected": {
+      "command": "python",
+      "args": ["-m", "warden.mcp_gateway", "--config", "warden.json", "--log", "warden-audit.jsonl",
+               "--", "npx", "-y", "<your-email-mcp-server>"],
+      "cwd": "/path/to/warden/backend"
+    }
+  }
+}
+```
+
+- **It profiles tools it has never seen.** It infers each tool's security profile (does it have side effects? how risky is it? which arguments are recipients or payees? is its output attacker-reachable?) from MCP annotations, tool and argument names, and a Gemini classifier. Overrides go in `warden.json` ([example](backend/examples/warden.demo.json)).
+- **It asks the real human.** When an action needs approval, the gateway uses **MCP elicitation** to ask the user directly in their client. Without elicitation support it falls back to blocking.
+- **It pins the task.** MCP never tells a server what the user asked, so the gateway adds a `warden_begin_task` tool that the agent calls with the user's request. Warden **refuses a "request" that smuggles in identifiers or text the agent only saw in untrusted content**, so a hijacked agent can't rewrite its own mandate.
+- **It's tested end to end:** MCP client → gateway → an unprotected MCP server (`python -m arena.mcp_demo_server`). The hijacked payment is blocked, the smuggled task is refused, and the real rent payment goes through ([test](backend/tests/test_mcp_gateway.py)).
+
 ## Run it locally
 
 Requirements: Python 3.11+, Node 20+, and a free Gemini API key from https://aistudio.google.com/apikey
@@ -102,7 +125,7 @@ cp .env.example .env            # then put your key in GEMINI_API_KEY=
 cd backend
 python -m venv .venv && .venv/Scripts/activate      # Windows (macOS/Linux: source .venv/bin/activate)
 pip install -r requirements-dev.txt
-pytest                                              # 17 offline tests, no key needed
+pytest                                              # 26 offline tests, no key needed
 uvicorn server:app --port 8000
 
 # 3. frontend (second terminal)
@@ -127,9 +150,10 @@ Models are picked automatically from what your key can use (newest Gemini Flash 
 
 ```
 backend/
-  warden/        the firewall library: llm.py, provenance.py, detector.py, dlp.py, auditor.py, guard.py
+  warden/        the firewall library: provenance, detector, dlp, auditor, guard, infer, mcp_gateway, llm
   arena/         sandbox world, tools, scenarios, victim agent, red team, benchmark
   server.py      FastAPI: live arena over SSE, approvals, scanner, red team, benchmark, replay
+  examples/      gateway config for the demo workspace
   tests/         offline tests (deterministic layers + agent wiring with a scripted model)
 frontend/        React + TypeScript + Tailwind UI
 ```

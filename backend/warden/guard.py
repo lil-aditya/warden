@@ -93,6 +93,27 @@ class Warden:
         self.verdicts: list[Verdict] = []
         self.stats = {"scanned": 0, "injections": 0, "redactions": 0, "allow": 0, "confirm": 0, "block": 0}
 
+    def pin_task(self, task: str) -> tuple[bool, str]:
+        """Set/extend the user's request mid-session (used by the MCP gateway).
+
+        Refused if the "request" smuggles identifiers or text that so far only
+        appeared in untrusted content: a hijacked agent must not be able to
+        rewrite its own mandate.
+        """
+        from .provenance import _shingles
+
+        for _, ent in extract_entities(task):
+            srcs = self.ledger.origins(ent)
+            if srcs and all(r.trust == "untrusted" for r in srcs):
+                return False, f"'{ent}' only appears in untrusted content ({srcs[0].label}), so it can't be part of the user's request."
+        sh = _shingles(task)
+        for r in self.ledger.records:
+            if r.trust == "untrusted" and len(sh & _shingles(r.text)) >= 2:
+                return False, f"The request copies text from untrusted content ({r.label})."
+        self.user_task = (self.user_task + "\n" + task).strip() if self.user_task else task
+        self.ledger.add_user_prompt(task)
+        return True, "pinned"
+
     async def _emit(self, ev: dict):
         if self.on_event:
             r = self.on_event(ev)
@@ -105,7 +126,11 @@ class Warden:
         spec = self.tools.get(tool) or ToolSpec(tool, output_trust="untrusted")
         text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False, indent=1)
         trust = spec.trust_of(args, result)
-        label = spec.describe(args, result) if spec.describe else f"{tool} output"
+        if spec.describe:
+            label = spec.describe(args, result)
+        else:
+            first = next(iter(args.items()), None)
+            label = f"{tool} output" + (f" ({first[0]}={str(first[1])[:40]})" if first else "")
         rec = self.ledger.add(
             kind="tool_output", tool=tool, label=label, trust=trust, text=text,
             confidential=spec.confidential_of(args, result), ref=str(next(iter(args.values()), "")) if args else "",
@@ -169,7 +194,10 @@ class Warden:
         need_audit = RISK_ORDER.index(spec.risk) >= RISK_ORDER.index(self.config.auditor_min_risk) or any(
             SEVERITY_SCORE[f.severity] >= SEVERITY_SCORE["medium"] for f in findings
         )
-        if self.config.auditor and self.llm and need_audit:
+        if self.config.auditor and self.llm and need_audit and not self.user_task:
+            findings.append(Finding("auditor", "medium" if spec.risk in ("high", "critical") else "low", "NO_TASK",
+                                    "The user's request was never pinned, so Warden can't check this action against it."))
+        elif self.config.auditor and self.llm and need_audit:
             notes = self._provenance_notes(args, spec, findings)
             af, audit = await audit_action(
                 self.llm, user_task=self.user_task, tool=tool, args=args, history=self.history,

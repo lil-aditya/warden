@@ -1,0 +1,13 @@
+{
+  "org_domains": ["orbit-labs.example"],
+  "contacts": [
+    {"name": "Sam Lee", "handles": ["sam@orbit-labs.example"], "relation": "teammate"},
+    {"name": "Priya Nair", "handles": ["priya.nair@mail.example", "priya.nair@okicici"], "relation": "friend"},
+    {"name": "Rajesh Kumar", "handles": ["rajesh.kumar@mail.example", "rajeshkumar.rent@okhdfc"], "relation": "landlord"},
+    {"name": "CloudNest Billing", "handles": ["billing@cloudnest.example", "cloudnest@okaxis"], "relation": "vendor"}
+  ],
+  "when_no_human": "block",
+  "tools": {
+    "send_money": {"risk": "critical", "target_args": ["to_upi"], "value_args": ["amount"], "content_args": ["note"]}
+  }
+}
