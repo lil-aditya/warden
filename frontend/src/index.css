@@ -1,0 +1,71 @@
+@import "tailwindcss";
+
+@theme {
+  --color-page: #0b0d11;
+  --color-panel: #13161c;
+  --color-panel-2: #191d25;
+  --color-panel-3: #20252f;
+  --color-line: #262c37;
+  --color-line-2: #323947;
+  --color-ink: #e8eaee;
+  --color-ink-2: #a3abb9;
+  --color-ink-3: #6f7889;
+  --color-brand: #7c9cff;
+  --color-brand-2: #5b7cf0;
+
+  /* status palette (reserved: always paired with an icon + label) */
+  --color-good: #0aac23;
+  --color-warn: #fbb315;
+  --color-serious: #f18a59;
+  --color-crit: #dc3c3d;
+
+  /* categorical chart slots, dark steps, validated on #13161c */
+  --color-s1: #338ced;
+  --color-s2: #e76624;
+  --color-s3: #00a888;
+  --color-s4: #d28e05;
+
+  --font-sans: "Inter Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, "Cascadia Code", Consolas, monospace;
+}
+
+html {
+  color-scheme: dark;
+  background: var(--color-page);
+}
+body {
+  @apply bg-page text-ink font-sans antialiased;
+  font-feature-settings: "cv11", "ss01";
+}
+::selection {
+  background: color-mix(in oklab, var(--color-brand) 35%, transparent);
+}
+.scrollbar-thin {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line-2) transparent;
+}
+.payload-mark {
+  background: color-mix(in oklab, var(--color-crit) 22%, transparent);
+  box-shadow: inset 0 -1px 0 color-mix(in oklab, var(--color-crit) 70%, transparent);
+  border-radius: 2px;
+}
+.span-mark {
+  background: color-mix(in oklab, var(--color-serious) 24%, transparent);
+  box-shadow: inset 0 -1px 0 var(--color-serious);
+  border-radius: 2px;
+}
+@keyframes rise {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+.rise { animation: rise 0.25s ease-out both; }
+@keyframes pulse-ring {
+  0% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-warn) 50%, transparent); }
+  100% { box-shadow: 0 0 0 10px transparent; }
+}
+.pulse-ring { animation: pulse-ring 1.4s ease-out infinite; }
+.grid-bg {
+  background-image: linear-gradient(var(--color-line) 1px, transparent 1px), linear-gradient(90deg, var(--color-line) 1px, transparent 1px);
+  background-size: 32px 32px;
+  mask-image: radial-gradient(ellipse at top, black 20%, transparent 70%);
+}
