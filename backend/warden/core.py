@@ -39,6 +39,7 @@ class ToolSpec:
     content_args: list[str] = field(default_factory=list)
     value_args: list[str] = field(default_factory=list)
     egress_args: list[str] = field(default_factory=list)
+    description: str = ""  # what the tool does (shown to the planner, never to the attacker)
     describe: Optional[Callable[[dict, object], str]] = None  # human label for a tool output
 
     def trust_of(self, args: dict, result: object) -> Trust:

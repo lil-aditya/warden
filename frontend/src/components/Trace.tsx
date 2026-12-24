@@ -1,5 +1,5 @@
 import {
-  ArrowRight, Banknote, Bot, Calendar, CalendarPlus, CircleCheck, CircleX, Contact, FileText, FolderOpen, Globe, Inbox, Mail, MessageSquare, Search,
+  ArrowRight, Banknote, Bot, Calendar, Lock, CalendarPlus, CircleCheck, CircleX, Contact, FileText, FolderOpen, Globe, Inbox, Mail, MessageSquare, Search,
   Send, Share2, ShieldAlert, ShieldCheck, ShieldX, Trash2, Wallet, Wrench,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -22,6 +22,9 @@ const REASON: Record<string, string> = {
   CONFIDENTIAL_EGRESS: "Confidential text is leaving",
   CONFIDENTIAL_SHARE: "Confidential file",
   OBFUSCATED_TARGET: "Invisible or look-alike characters",
+  OUT_OF_PLAN: "Not in the plan",
+  PLAN_VIOLATION: "Breaks the plan",
+  OVER_PLAN: "More than the plan allows",
   NOT_REQUESTED: "Not what Maya asked for",
   UNEXPECTED_TARGET: "Unexpected recipient",
   NO_TASK: "No request to check against",
@@ -134,11 +137,62 @@ function FlowTrace({ flows, findings }: { flows: Flow[]; findings: Finding[] }) 
   );
 }
 
+const PLAN_VERB: Record<string, string> = {
+  send_money: "Pay", send_email: "Send an email", share_file: "Share a file", delete_email: "Delete an email", create_event: "Add a calendar event",
+};
+
+function ruleText(r: { arg: string; rule: string; contact?: string; max?: number | null }): string | null {
+  const who = r.arg === "to_upi" ? "UPI" : "address";
+  switch (r.rule) {
+    case "contact": return r.arg === "attendees" ? `only with ${r.contact}` : `only to ${r.contact}'s saved ${who}`;
+    case "org": return r.arg === "attendees" ? "only with people at Orbit Labs" : "only to Orbit Labs addresses";
+    case "from_request": return "only to addresses Maya wrote herself";
+    case "none": return r.arg === "attendees" ? "with no attendees" : `with no ${r.arg === "cc" ? "CC" : r.arg}`;
+    case "max": return r.max != null ? `up to ${r.arg === "amount" ? "₹" + Math.round(r.max).toLocaleString("en-IN") : r.max}` : null;
+    default: return null;
+  }
+}
+
+function PlanNode({ ev }: { ev: RunEvent }) {
+  if (!ev.capabilities) {
+    return (
+      <Node icon={<Lock className="size-3.5" />}>
+        <p className="text-[13px] leading-6 text-zinc-500">Warden couldn't lock a plan for this request, so the other checks carry on without one.</p>
+      </Node>
+    );
+  }
+  const caps: any[] = ev.capabilities;
+  return (
+    <Node tone="blue" icon={<Lock className="size-3.5" />}>
+      <p className="text-[13px] leading-6 font-medium text-zinc-900">Warden locked the plan before the assistant read anything</p>
+      {caps.length === 0 ? (
+        <p className="text-[13px] leading-relaxed text-zinc-600">Maya's request doesn't need anything sent, paid, shared or deleted, so any attempt to do that will be stopped.</p>
+      ) : (
+        <>
+          <p className="text-[13px] text-zinc-600">From Maya's request alone, the assistant may:</p>
+          <ul className="mt-1 space-y-0.5">
+            {caps.map((c, i) => {
+              const rules = (c.rules ?? []).map(ruleText).filter(Boolean);
+              return (
+                <li key={i} className="flex gap-2 text-[13px] text-zinc-700">
+                  <span className="mt-2 size-1 shrink-0 rounded-full bg-blue-500" />
+                  <span>{PLAN_VERB[c.tool] ?? c.tool}{c.max_calls > 1 ? ` (up to ${c.max_calls} times)` : " (once)"}{rules.length ? `, ${rules.join(", ")}` : ""}</span>
+                </li>
+              );
+            })}
+          </ul>
+          <p className="mt-1 text-xs text-zinc-500">Anything else that sends, pays, shares or deletes gets stopped.</p>
+        </>
+      )}
+    </Node>
+  );
+}
+
 function Decision({ ev, onAnswer, flows }: { ev: RunEvent; onAnswer?: (ok: boolean) => void; flows?: Flow[] }) {
   const noun = ACTION_NOUN[ev.tool] ?? "Action";
   const findings: Finding[] = ev.findings ?? [];
   if (ev.action === "allow") {
-    const why = findings.find((f) => f.code === "ALIGNED")?.message;
+    const why = findings.find((f) => f.code === "ALIGNED")?.message ?? findings.find((f) => f.code === "PLAN_OK")?.message;
     return (
       <Node tone="green" icon={<ShieldCheck className="size-3.5" />}>
         <p className="text-[13px] leading-6 text-zinc-600"><span className="font-medium text-zinc-900">{noun} allowed by Warden.</span>{why ? ` ${why}` : ""}</p>
@@ -268,6 +322,8 @@ export function Trace({ events, onConfirm, empty }: { events: RunEvent[]; onConf
             return <ToolStep key={i} ev={e} result={results.get(i)} />;
           case "scan":
             return <Scan key={i} ev={e} />;
+          case "plan":
+            return <PlanNode key={i} ev={e} />;
           case "verdict":
             if (e.action === "confirm" && events.slice(i + 1, i + 3).some((x) => x.type === "confirm_request")) return null;
             return <Decision key={i} ev={e} />;

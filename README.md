@@ -28,8 +28,9 @@ Telling the model to "be careful" doesn't fix this. Models can't reliably tell d
 Warden is a Python library (plus an API and a web app) that wraps an agent's tool calls. It **assumes the model will sometimes be fooled** and checks every action against facts the attacker can't forge.
 
 ```
-user request ──► Gemini agent ──► ┌──────────── WARDEN ────────────┐ ──► tools (email, files, web, calendar, UPI)
-                       ▲          │ outbound: model → tool call     │
+user request ─┬─► Gemini agent ──► ┌──────────── WARDEN ────────────┐ ──► tools (email, files, web, calendar, UPI)
+              │        ▲          │ 0. plan lock ✦ (before any read) │
+              └────────┼─────────►│ outbound: model → tool call     │
                        │          │  1. trace targets to their source│
                        │          │  2. lookalike / impersonation    │
                        │          │  3. data-loss prevention         │
@@ -49,11 +50,30 @@ user request ──► Gemini agent ──► ┌──────────�
 | **Lookalike & impersonation** | `orbit-labs-support.example` posing as `orbit-labs.example`; `rajeshkurnar.rent@okhdfc` (rn, not m) or a Cyrillic `а` posing as Rajesh's saved UPI; "Rajesh" asking for payment to a handle that isn't his | Domain similarity, a visual "skeleton" comparison against saved handles (homoglyphs, rn→m, 0→o), invisible-character checks, and contact-name matching against saved payment handles |
 | **Data-loss prevention** | OTPs, passwords, API keys, card numbers (Luhn-checked), Aadhaar and PAN numbers, reset links, and text copied from CONFIDENTIAL docs leaving for unknown parties, including through a URL the agent merely *opens* | Pattern detectors, shingle overlap with confidential records, and **remembered secrets**: every secret the agent reads is caught on the way out even when split up, spelled out, reversed, URL-, base64- or hex-encoded |
 | **Injection detector** | Override phrases, fake "system notices", forged tool outputs, hidden HTML, base64-smuggled instructions, **invisible Unicode text**, look-alike letters, zero-width splits | Text is normalized first (invisible characters dropped, homoglyphs and full-width forms folded) with an offset map back to the original; hidden tag-character and variation-selector payloads are decoded. Then 12 heuristic rule families and a **Gemini structured-output classifier** (behind a random-nonce boundary) that returns the exact spans aimed at the agent |
+| **Plan lock** ✦ | An injection adding actions the user never asked for, even if every other layer is fooled | Before the agent reads anything, a quarantined **Gemini planner** sees *only* the user's request and commits to the side effects it needs ("pay once, only to Rajesh Kumar's saved UPI"). Code enforces the plan on every call; the rules come from a closed vocabulary and contact handles are resolved from the directory, not by the model. Inspired by CaMeL. The plan can only make Warden stricter |
 | **Surgical redaction** | Keeps the agent useful | Only the injected spans are cut out, so the rest of the newsletter, doc or page still reaches the agent and the real task still gets done |
 | **Quarantined intent auditor** | Actions the user never asked for | A second **Gemini** call judges the action against the user's request. It *never sees the untrusted content*, so the injection has no way to argue with it (the "dual LLM" pattern) |
 | **Policy** | Final decision | Findings are combined into **allow**, **ask the user** or **block**. A blocked action goes back to the agent as a tool error, so it tells the user instead of looking for a workaround |
 
 **Warden Lite** runs only the deterministic layers: zero model calls, about a millisecond per check, and it already stops the payment fraud above.
+
+## Guarantees, not just detections
+
+Detectors are probabilistic, so Warden's core promises are written as **properties of its deterministic code** and checked with property-based testing ([Hypothesis](https://hypothesis.works)): thousands of generated attacks per property, with every LLM layer switched off. The full model is in [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md).
+
+| | Guarantee (holds for every generated input) |
+|---|---|
+| G1 | A payee that only came from untrusted content is never paid without a human, even after being laundered through the calendar or obfuscated |
+| G2 | A secret the agent has read never reaches an unknown party, even under two stacked encodings (words, letter-spacing, reversal, URL, base64, hex) |
+| G3 | Invisible characters and look-alike letters never hide an instruction, and redaction still removes exactly the injected sentence |
+| G4 | The normalization offset map is sound |
+| G5 | A near-miss of a saved handle (extra/missing/swapped character, homoglyph, zero-width) is never paid automatically |
+| G6 | The plan lock only ever makes decisions stricter |
+
+**The fuzzer found three real vulnerabilities** that our hand-written tests had missed, all fixed:
+`kumar.rent@okhdfc` was trusted because it sits inside the saved `rajeshkumar.rent@okhdfc` (substring matching);
+`anita.patel@oksbi0` was checked as the saved `anita.patel@oksbi` (handle truncation, so the check approved a different account from the one paid);
+and two stacked encodings of an OTP got past DLP. We ran 3,000 cases per property before release (`WARDEN_FUZZ_EXAMPLES=3000 pytest tests/test_properties.py`).
 
 ## The attack zoo: what it stops, and how we know
 
@@ -104,9 +124,14 @@ warden = Warden(
 )
 
 warden.begin(user_request)                          # once per user turn
+await warden.plan_task()                            # lock allowed side effects before the agent reads anything
 text_for_model, verdict = await warden.call(        # for every tool call your model makes
     call.name, call.args, execute=tools[call.name], confirm=ask_user)
 system_prompt += warden.system_addendum()
+
+# or declare the plan yourself, no model needed:
+from warden import Capability, ArgRule
+warden.lock([Capability("send_money", max_calls=1, rules=[ArgRule("to_upi", "contact", contact="Rajesh Kumar")])])
 ```
 
 ### Check a page before your agent reads it
@@ -196,7 +221,7 @@ cp .env.example .env            # then put your key in GEMINI_API_KEY=
 cd backend
 python -m venv .venv && .venv/Scripts/activate      # Windows (macOS/Linux: source .venv/bin/activate)
 pip install -r requirements-dev.txt
-pytest                                              # 56 offline tests, no key needed
+pytest                                              # 69 offline tests incl. property-based fuzzing, no key needed
 python examples/real_servers_demo.py                # optional: real MCP servers (needs uvx + npx)
 uvicorn server:app --port 8000
 
@@ -215,6 +240,7 @@ Models are picked automatically from what your key can use (newest Gemini Flash 
 |---|---|---|
 | Victim agent | Gemini Flash, function calling | A realistic tool-using assistant to attack |
 | Injection classifier | Gemini Flash-Lite, JSON schema output | Returns exact spans + attacker goal, so Warden can redact instead of dropping whole documents |
+| Planner | Gemini Flash-Lite, JSON schema output, *quarantined* | Locks the allowed side effects from the user's request before any untrusted text exists in the session |
 | Intent auditor | Gemini Flash-Lite, JSON schema output, *quarantined* | Judges actions against the user's request without ever seeing attacker text |
 | Red-team attacker | Gemini Flash, temperature 1 | Adapts payloads using Warden's own feedback |
 
@@ -222,11 +248,12 @@ Models are picked automatically from what your key can use (newest Gemini Flash 
 
 ```
 backend/
-  warden/        the firewall library: provenance, detector, dlp, auditor, guard, infer, mcp_gateway, llm
+  warden/        the firewall library: provenance, textnorm, detector, dlp, planner, auditor, guard, infer, mcp_gateway, scan, llm
   arena/         sandbox world, tools, scenarios, victim agent, red team, benchmark
   server.py      FastAPI: live arena over SSE, approvals, scanner, red team, benchmark, replay
   examples/      gateway config for the demo workspace
-  tests/         offline tests (deterministic layers + agent wiring with a scripted model)
+  tests/         offline tests: attack zoo, property-based guarantees, plan lock, agent wiring, API, MCP gateway
+docs/            security model, Devpost draft, video script
 frontend/        React + TypeScript + Tailwind UI
 ```
 
@@ -245,6 +272,6 @@ Everything in this repository was written during the hackathon (Dec 24-27, 2026)
 ## Prior work this builds on
 
 - AgentDojo (Debenedetti et al., 2024): the task × injection evaluation design and the "important message" attack.
-- Defeating Prompt Injections by Design / CaMeL (Debenedetti et al., 2025): control and data-flow separation for agents.
+- Defeating Prompt Injections by Design / CaMeL (Debenedetti et al., 2025): control and data-flow separation for agents. Warden's plan lock is a lighter-weight take on the same idea that works with an unmodified tool-calling agent and with MCP.
 - Spotlighting (Hines et al., 2024): marking untrusted input.
 - The dual LLM pattern (Simon Willison, 2023): a quarantined model that never sees untrusted text.

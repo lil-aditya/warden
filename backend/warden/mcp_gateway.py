@@ -13,7 +13,8 @@ command instead of the server itself. Every tool call then goes through Warden:
     elicitation, or blocked.
 
 The agent pins the user's request with the extra `warden_begin_task` tool; Warden
-refuses requests that smuggle in identifiers seen only in untrusted content.
+refuses requests that smuggle in identifiers seen only in untrusted content, and
+(with Gemini) locks a plan of allowed side effects from that request alone.
 stdout is the MCP channel, so all logging goes to stderr / the audit log.
 """
 from __future__ import annotations
@@ -110,7 +111,12 @@ async def run_gateway(upstream: list[str], cfg: dict, lite: bool, log_path: Path
             if name == PIN_TOOL.name:
                 ok, why = warden.pin_task(str(arguments.get("user_request", "")))
                 log({"type": "pin", "ok": ok, "why": why}, log_path)
-                return [types.TextContent(type="text", text="Warden: request pinned." if ok else f"Warden refused to pin this request: {why}")]
+                if not ok:
+                    return [types.TextContent(type="text", text=f"Warden refused to pin this request: {why}")]
+                plan = await warden.plan_task()  # (re)lock the allowed side effects from the request alone
+                allowed = "; ".join(c.describe() for c in plan.capabilities) if plan else ""
+                return [types.TextContent(type="text", text="Warden: request pinned."
+                                          + (f" Allowed side effects: {allowed or 'none'}." if plan is not None else ""))]
 
             ctx = server.request_context
 

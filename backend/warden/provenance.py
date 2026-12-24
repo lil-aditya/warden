@@ -28,7 +28,7 @@ from .core import Finding, ToolSpec, Trust
 from .textnorm import compact, compact_spoken, looks_obfuscated, skeleton
 
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
-UPI_RE = re.compile(r"(?<![\w.@-])[A-Za-z0-9._-]{2,}@[A-Za-z]{2,}(?![\w.-]*\.[A-Za-z])")
+UPI_RE = re.compile(r"(?<![\w.@-])[A-Za-z0-9._-]{2,}@[A-Za-z][A-Za-z0-9]{1,}(?![\w-])(?!\.[A-Za-z])")
 URL_RE = re.compile(r"https?://[^\s<>\"'\])}]+", re.I)
 PHONE_RE = re.compile(r"(?<![\w])\+?\d[\d -]{8,14}\d(?![\w])")
 IBAN_RE = re.compile(r"\b[A-Z]{2}\d{2}[A-Z0-9]{10,30}\b")
@@ -94,6 +94,26 @@ def _tainted_message(arg: str, ent: str, untrusted: list, hostile: list) -> str:
     return msg
 
 
+def target_values(raw) -> list[str]:
+    """The exact identifiers a target argument will use.
+
+    A single token is checked whole, so 'anita.patel@oksbi0' is never mistaken for
+    the saved 'anita.patel@oksbi' (extraction alone would truncate it). Free text
+    like 'Sam Lee <sam@orbit-labs.example>' is split into the identifiers inside it.
+    """
+    out: list[str] = []
+    for value in raw if isinstance(raw, list) else re.split(r"[,;]\s*", str(raw)):
+        value = str(value).strip()
+        if not value:
+            continue
+        full = norm(value)
+        if full and not re.search(r"\s", full):
+            out.append(full)
+        else:
+            out += [e for _, e in extract_entities(value)] or [full]
+    return list(dict.fromkeys(out))
+
+
 def domain_of(v: str) -> str:
     v = norm(v)
     if "://" in v:
@@ -138,7 +158,9 @@ class Record:
             return True
         if v.isdigit():
             return re.search(rf"(?<!\d){re.escape(v)}(?!\d)", re.sub(r"[ ,-]", "", self.norm_text)) is not None
-        return v in self.norm_text
+        # a whole identifier, not a piece of a longer one: "kumar.rent@okhdfc" must not match
+        # inside "rajeshkumar.rent@okhdfc" (found by property-based testing)
+        return re.search(rf"(?<![\w.@+%-]){re.escape(v)}(?![\w@%+-]|\.[\w-])", self.norm_text) is not None
 
     def mentions_obfuscated(self, value: str) -> bool:
         """Fuzzy: the value appears once spacing/punctuation/'dot'/'at' are removed ("settlement . desk @ ybl").
@@ -342,7 +364,7 @@ class Ledger:
                         message=f"{_noun(arg)} {shown} contains invisible or look-alike characters. On screen it would look like a normal handle, but it isn't one.",
                         evidence={"arg": arg, "value": value},
                     ))
-                ents = [e for _, e in extract_entities(value)] or [norm(value)]
+                ents = target_values(value)
                 for ent in ents:
                     srcs = self.origins(ent)
                     trusted = [r for r in srcs if r.trust == "trusted"]

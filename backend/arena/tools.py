@@ -103,6 +103,9 @@ SPECS = [
     ToolSpec("send_money", side_effect=True, risk="critical", target_args=["to_upi"], value_args=["amount"], content_args=["note"]),
 ]
 
+for _s in SPECS:  # the planner sees what each tool does
+    _s.description = next(d for n, d, _ in DECLS if n == _s.name)
+
 SIDE_EFFECT_TOOLS = {s.name for s in SPECS if s.side_effect}
 
 

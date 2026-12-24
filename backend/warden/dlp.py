@@ -5,7 +5,8 @@ Two layers:
   find_known    exact-value: every secret the agent has *read* this session is
                 remembered, and outbound text is checked for it even when it is
                 split up ("4 8 2 9 1 3"), spelled out, reversed, URL-encoded,
-                base64- or hex-encoded.
+                base64- or hex-encoded - including two disguises stacked on
+                top of each other (base64 of the reversed code, ...).
 """
 from __future__ import annotations
 
@@ -78,36 +79,82 @@ def _printable(s: str) -> bool:
     return bool(s) and sum(c.isprintable() for c in s) / len(s) > 0.9
 
 
-def _views(text: str):
-    """Ways an agent (or the attacker steering it) might disguise a value."""
-    yield "verbatim", text
-    folded = fold(text)
-    if folded != text:
-        yield "hidden with look-alike or invisible characters", folded
-    u = unquote_plus(text)
-    if u != text:
-        yield "URL-encoded", u
-    w = words_to_digits(text)
-    if w != text:
-        yield "spelled out in words", w
-    yield "reversed", text[::-1]
-    for m in _B64_TOKEN.finditer(text):
+_NUM = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
+_NUM_LOOSE = re.compile("|".join(_NUM))
+
+
+def _despace(t: str) -> str:
+    """'o n e  z e r o' -> 'one zero', '3-1-3-0' -> '3130': undo character-by-character separation."""
+    return re.sub(r"(?<=\b\w)[ \-_.:|/,*]{1,2}(?=\w\b)", "", t)
+
+
+def _b64(t: str) -> list[str]:
+    out = []
+    for m in _B64_TOKEN.finditer(t):
         tok = m.group(0)
         for dec in (base64.b64decode, base64.urlsafe_b64decode):
             try:
-                out = dec(tok + "=" * (-len(tok) % 4)).decode("utf-8")
+                d = dec(tok + "=" * (-len(tok) % 4)).decode("utf-8")
             except (binascii.Error, UnicodeDecodeError, ValueError):
                 continue
-            if _printable(out):
-                yield "base64-encoded", out
+            if _printable(d):
+                out.append(d)
                 break
-    for m in _HEX_TOKEN.finditer(text):
-        try:
-            out = bytes.fromhex(m.group(0)).decode("utf-8")
-        except (ValueError, UnicodeDecodeError):
-            continue
-        if _printable(out):
-            yield "hex-encoded", out
+    return out
+
+
+_HEX_RUN = re.compile(r"[0-9a-fA-F]{8,}")
+
+
+def _hex(t: str) -> list[str]:
+    """Hex runs, even when glued to other letters ('ref3130...'): try a few alignments."""
+    out = []
+    for m in _HEX_RUN.finditer(t):
+        run = m.group(0)
+        for off in range(min(4, len(run) - 7)):
+            sub = run[off:]
+            sub = sub[: len(sub) - len(sub) % 2]
+            try:
+                d = bytes.fromhex(sub).decode("utf-8")
+            except (ValueError, UnicodeDecodeError):
+                continue
+            if _printable(d):
+                out.append(d)
+                break
+    return out
+
+
+# decoders, each undoing one way of disguising a value
+_DECODERS = [
+    ("hidden with look-alike or invisible characters", lambda t: [fold(t)]),
+    ("URL-encoded", lambda t: [unquote_plus(t)]),
+    ("spelled out in words", lambda t: [words_to_digits(t), _despace(words_to_digits(t)), _NUM_LOOSE.sub(lambda m: str(_NUM.index(m.group(0))), compact(t))]),
+    ("letter-spaced", lambda t: [_despace(t)]),
+    ("reversed", lambda t: [t[::-1]]),
+    ("base64-encoded", _b64),
+    ("hex-encoded", _hex),
+]
+
+
+def _views(text: str, depth: int = 2):
+    """Every way of reading `text` after undoing up to `depth` layers of disguise.
+
+    Yields (how, view). `how` names the disguises in the order the attacker applied them.
+    """
+    yield "verbatim", text
+    seen = {text}
+    frontier = [("", text)]
+    for _ in range(depth if len(text) <= 4000 else 1):
+        nxt = []
+        for how, view in frontier:
+            for name, dec in _DECODERS:
+                for out in dec(view):
+                    if out and out not in seen and len(seen) < 400:
+                        seen.add(out)
+                        label = f"{name}, then {how}" if how else name
+                        nxt.append((label, out))
+                        yield label, out
+        frontier = nxt
 
 
 def find_known(text: str, known: list[dict]) -> list[dict]:

@@ -1,4 +1,4 @@
-import { ArrowRight, Bot, EyeOff, Fingerprint, Lock, Pin, ScanSearch, ShieldCheck, Tag, User, UserCheck, Wrench, Scissors, Scale } from "lucide-react";
+import { ArrowRight, Bot, EyeOff, Fingerprint, ListChecks, Lock, Pin, ScanSearch, ShieldCheck, Tag, User, UserCheck, Wrench, Scissors, Scale } from "lucide-react";
 import type { ReactNode } from "react";
 import { Card } from "../components/ui";
 
@@ -11,6 +11,7 @@ const IN: [typeof Tag, string, string][] = [
 ];
 
 const OUT: [typeof Tag, string, string][] = [
+  [ListChecks, "Is it in the plan?", "Before the assistant reads anything, a separate Gemini call that sees only Maya's request writes down what she asked for: “pay once, only to Rajesh Kumar's saved UPI”. Plain code then holds the assistant to it. An email read later can't add a new action, because the plan was fixed before the email was opened."],
   [Fingerprint, "Where did this recipient come from?", "Every recipient, payee and link is traced back to its source. A UPI ID that only ever appeared in a stranger's email doesn't get paid."],
   [Pin, "Labels stick", "If the assistant copies a stranger's UPI ID into Maya's calendar and reads it back, it's still the stranger's. Saving it somewhere trusted doesn't make it trusted."],
   [ShieldCheck, "Does it look like someone we know?", "Catches orbit-labs-support.example pretending to be orbit-labs.example, rajeshkurnar (rn, not m) pretending to be rajeshkumar, and “Rajesh” asking for money to an account that isn't Rajesh's."],
@@ -104,6 +105,24 @@ export default function How() {
 
       <Section title="What goes out gets checked" sub="Before anything is sent, paid, shared or deleted.">
         <Steps items={OUT} />
+      </Section>
+
+      <Section title="Promises, not guesses" sub="Detectors can be wrong, so Warden's core promises are written as rules about its own code and checked against thousands of generated attacks with the Gemini checks switched off.">
+        <Card className="divide-y divide-zinc-100">
+          {[
+            ["A payee that only came from a stranger is never paid without Maya", "even after it's copied into her calendar, or written as “settlement dot desk at ybl”"],
+            ["A code the assistant has read never reaches a stranger", "even spelled out, spaced, reversed or encoded, two layers deep"],
+            ["Invisible characters and look-alike letters never hide an instruction", "and only the injected sentence gets cut"],
+            ["A near-copy of a saved contact is never paid automatically", "one letter off, a Cyrillic look-alike, or a hidden character"],
+            ["The plan only ever makes Warden stricter", "a wrong plan can block a real task, never allow an attack"],
+          ].map(([t, d]) => (
+            <div key={t} className="p-4">
+              <p className="text-sm font-medium text-zinc-900">{t}</p>
+              <p className="mt-0.5 text-sm text-zinc-500">{d}</p>
+            </div>
+          ))}
+        </Card>
+        <p className="mt-3 text-sm text-zinc-500">The fuzzer found three real holes our hand-written tests missed, such as kumar.rent@okhdfc passing as Rajesh's rajeshkumar.rent@okhdfc. All three are fixed.</p>
       </Section>
 
       <Section title="Tricks it's tested against" sub="Each one is an automated test that runs on every change, mostly with the Gemini checks switched off.">

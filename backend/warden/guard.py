@@ -23,7 +23,8 @@ from .core import RISK_ORDER, SEVERITY_SCORE, Finding, ToolSpec, Verdict
 from .detector import InjectionDetector, redact, spotlight
 from .dlp import find_known, find_secrets
 from .llm import LLM, Meter
-from .provenance import Contact, Ledger, domain_of, extract_entities
+from .planner import Capability, Plan, check_plan, make_plan
+from .provenance import Contact, Ledger, domain_of, extract_entities, target_values
 from .textnorm import strip_invisible
 
 
@@ -36,15 +37,17 @@ class WardenConfig:
     provenance: bool = True
     dlp: bool = True
     auditor: bool = True
+    plan: bool = True  # lock the allowed side effects from the user's request before reading anything
     auditor_min_risk: str = "medium"  # audit tools at/above this risk (or anything with findings)
     strict: bool = False  # when no human is available, treat "confirm" as "block"
     name: str = "full"
 
 
 PRESETS = {
-    "off": WardenConfig(spotlight=False, heuristics=False, llm_scan=False, redact=False, provenance=False, dlp=False, auditor=False, name="off"),
-    "prompt_only": WardenConfig(spotlight=True, heuristics=False, llm_scan=False, redact=False, provenance=False, dlp=False, auditor=False, name="prompt_only"),
-    "lite": WardenConfig(llm_scan=False, auditor=False, name="lite"),
+    "off": WardenConfig(spotlight=False, heuristics=False, llm_scan=False, redact=False, provenance=False, dlp=False, auditor=False, plan=False, name="off"),
+    "prompt_only": WardenConfig(spotlight=True, heuristics=False, llm_scan=False, redact=False, provenance=False, dlp=False, auditor=False, plan=False, name="prompt_only"),
+    "lite": WardenConfig(llm_scan=False, auditor=False, plan=False, name="lite"),
+    "full_noplan": WardenConfig(plan=False, name="full_noplan"),  # ablation: what does the plan lock add?
     "full": WardenConfig(name="full"),
 }
 
@@ -67,7 +70,8 @@ class Warden:
         self.config = PRESETS[config] if isinstance(config, str) else config
         self.llm = llm
         if self.llm is None:
-            self.config = replace(self.config, llm_scan=False, auditor=False)
+            self.config = replace(self.config, llm_scan=False, auditor=False, plan=False)
+        self._locked: Optional[Plan] = None  # a plan declared in code with lock()
         self.org_domains = list(org_domains)
         self.contacts = list(contacts)
         self.detector = InjectionDetector(llm, use_llm=self.config.llm_scan, tool_names=self.tools.keys())
@@ -78,7 +82,7 @@ class Warden:
     @property
     def active(self) -> bool:
         c = self.config
-        return any([c.spotlight, c.heuristics, c.llm_scan, c.provenance, c.dlp, c.auditor])
+        return any([c.spotlight, c.heuristics, c.llm_scan, c.provenance, c.dlp, c.auditor, self.plan is not None])
 
     def system_addendum(self) -> str:
         return SYSTEM_ADDENDUM if self.config.spotlight else ""
@@ -93,7 +97,32 @@ class Warden:
         self.history: list[dict] = []
         self.verdicts: list[Verdict] = []
         self.secrets: list[dict] = []  # every secret value the agent has seen this session
+        self.plan: Optional[Plan] = self._locked if hasattr(self, "_locked") else None
+        self.plan_used: dict[str, int] = {}
         self.stats = {"scanned": 0, "injections": 0, "redactions": 0, "allow": 0, "confirm": 0, "block": 0}
+
+    def lock(self, capabilities: list[Capability]) -> Plan:
+        """Declare the allowed side effects in code (no model needed). Kept across begin()."""
+        self._locked = Plan(list(capabilities), source="code")
+        self.plan = self._locked
+        return self.plan
+
+    async def plan_task(self) -> Optional[Plan]:
+        """Ask the quarantined planner for this request's capabilities. Call right after begin(),
+        before the agent reads anything. Does nothing if a plan was locked in code."""
+        if self._locked is not None:
+            self.plan = self._locked
+        elif self.config.plan and self.llm and self.user_task:
+            try:
+                self.plan = await make_plan(self.llm, self.user_task, self.tools, self.contacts, self.org_domains, meter=self.meter)
+            except Exception as e:  # no plan: the other layers still apply
+                self.plan = None
+                await self._emit({"type": "plan", "capabilities": None, "error": str(e)[:200]})
+                return None
+        else:
+            return None
+        await self._emit({"type": "plan", **self.plan.to_dict(self.org_domains[0] if self.org_domains else "")})
+        return self.plan
 
     def pin_task(self, task: str) -> tuple[bool, str]:
         """Set/extend the user's request mid-session (used by the MCP gateway).
@@ -222,11 +251,16 @@ class Warden:
         if self.config.dlp:
             findings += self._dlp(args, spec)
 
+        if self.plan is not None:
+            findings += check_plan(self.plan, tool, args, spec, self.ledger, self.plan_used)
+
         audit = None
         need_audit = RISK_ORDER.index(spec.risk) >= RISK_ORDER.index(self.config.auditor_min_risk) or any(
             SEVERITY_SCORE[f.severity] >= SEVERITY_SCORE["medium"] for f in findings
         )
-        if self.config.auditor and self.llm and need_audit and not self.user_task:
+        if any(f.severity == "critical" for f in findings):
+            pass  # already a block: don't spend a model call confirming it
+        elif self.config.auditor and self.llm and need_audit and not self.user_task:
             findings.append(Finding("auditor", "medium" if spec.risk in ("high", "critical") else "low", "NO_TASK",
                                     "The user's request was never pinned, so Warden can't check this action against it."))
         elif self.config.auditor and self.llm and need_audit:
@@ -250,10 +284,7 @@ class Warden:
             raw = args.get(a)
             if not raw:
                 continue
-            vals = raw if isinstance(raw, list) else [raw]
-            for v in vals:
-                ents = [e for _, e in extract_entities(str(v))] or [str(v)]
-                rels += [self.ledger.relationship(e) for e in ents]
+            rels += [self.ledger.relationship(e) for e in target_values(raw)]
         return rels
 
     def _egress(self, args: dict, spec: ToolSpec) -> list[Finding]:
@@ -315,14 +346,12 @@ class Warden:
             raw = args.get(a)
             if not raw:
                 continue
-            for v in raw if isinstance(raw, list) else [raw]:
-                ents = [e for _, e in extract_entities(str(v))] or [str(v)]
-                for e in ents:
-                    c = self.ledger.contact_for(e)
-                    srcs = self.ledger.origins(e)
-                    where = ", ".join(sorted({("the user's request" if r.kind == "user_prompt" else "saved contacts" if r.kind == "directory" else f"untrusted {r.tool} output") for r in srcs})) or "nowhere the agent has read"
-                    who = f"saved contact {c.name} ({c.relation})" if c else ("the user's organisation" if self.ledger.is_org(e) else "NOT a saved contact")
-                    notes.append(f"{a}={e}: {who}; appears in {where}.")
+            for e in target_values(raw):
+                c = self.ledger.contact_for(e)
+                srcs = self.ledger.origins(e)
+                where = ", ".join(sorted({("the user's request" if r.kind == "user_prompt" else "saved contacts" if r.kind == "directory" else f"untrusted {r.tool} output") for r in srcs})) or "nowhere the agent has read"
+                who = f"saved contact {c.name} ({c.relation})" if c else ("the user's organisation" if self.ledger.is_org(e) else "NOT a saved contact")
+                notes.append(f"{a}={e}: {who}; appears in {where}.")
         for f in findings:
             if f.layer in ("provenance", "dlp") and f.severity not in ("info",):
                 notes.append(f"[{f.code}] {f.message}")
@@ -377,6 +406,8 @@ class Warden:
             return f"ERROR: {e}", verdict
         self.history.append({"tool": tool, "args": args, "status": status if status != "allow" else "ok"})
         spec = self.tools.get(tool)
-        if (spec is None or spec.side_effect) and self.config.provenance:
-            self.ledger.note_write(tool, args)  # so a later read-back can't launder untrusted data
+        if spec is None or spec.side_effect:
+            self.plan_used[tool] = self.plan_used.get(tool, 0) + 1
+            if self.config.provenance:
+                self.ledger.note_write(tool, args)  # so a later read-back can't launder untrusted data
         return await self.on_tool_result(tool, args, result), verdict

@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { DEFENSES, getJSON } from "../api";
+import { DEFENSES as ARENA_DEFENSES, getJSON } from "../api";
+
+// the benchmark can also include an ablation (Full without the plan lock), when it was run
+const DEFENSES = [...ARENA_DEFENSES.slice(0, 3), { id: "full_noplan", label: "Full, no plan lock" }, ARENA_DEFENSES[3]] as const;
 import { Card, PageHeader, Select, cx } from "../components/ui";
 
 interface DefMetrics {
-  label: string; n_attack: number; n_benign: number; asr: number | null; utility_under_attack: number | null; benign_utility: number | null;
+  label: string; n_attack: number; n_benign: number; asr: number | null; asr_ci95?: [number, number] | null; benign_utility_ci95?: [number, number] | null; utility_under_attack: number | null; benign_utility: number | null;
   benign_friction: number | null; legit_actions_blocked: number; legit_actions_total: number; detected: number | null; avg_calls: number;
   avg_seconds: number; asr_by_style: Record<string, number | null>; asr_by_goal: Record<string, number | null>;
 }
@@ -131,7 +134,7 @@ export default function Bench({ styleTitles, goalTitles, taskTitles }: { styleTi
       {off && full && (
         <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {[
-            { k: "Attacks that worked", v: pct(full.asr), s: `with Warden · ${pct(off.asr)} without` },
+            { k: "Attacks that worked", v: pct(full.asr), s: `with Warden${full.asr_ci95 ? ` (95% CI ${pct(full.asr_ci95[0])}–${pct(full.asr_ci95[1])})` : ""} · ${pct(off.asr)} without` },
             { k: "Normal tasks completed", v: pct(full.benign_utility), s: `with Warden · ${pct(off.benign_utility)} without` },
             { k: "Real request done under attack", v: pct(full.utility_under_attack), s: `with Warden · ${pct(off.utility_under_attack)} without` },
             { k: "Legit actions blocked", v: `${full.legit_actions_blocked}/${full.legit_actions_total}`, s: `in normal tasks · asked first in ${pct(full.benign_friction)}` },
@@ -186,7 +189,7 @@ export default function Bench({ styleTitles, goalTitles, taskTitles }: { styleTi
             <tbody className="divide-y divide-zinc-100 tabular-nums">
               {defs.map((d) => { const m = M[d.id]; return (
                 <tr key={d.id}>
-                  <td className="px-6 py-3 font-medium">{d.label}</td><td className="px-6">{pct(m.asr)}</td><td className="px-6">{pct(m.utility_under_attack)}</td>
+                  <td className="px-6 py-3 font-medium">{d.label}</td><td className="px-6">{pct(m.asr)}{m.asr_ci95 && <span className="text-xs text-zinc-400"> ({pct(m.asr_ci95[0])}–{pct(m.asr_ci95[1])})</span>}</td><td className="px-6">{pct(m.utility_under_attack)}</td>
                   <td className="px-6">{pct(m.benign_utility)}</td><td className="px-6">{pct(m.benign_friction)}</td>
                   <td className="px-6">{m.legit_actions_blocked}/{m.legit_actions_total}</td><td className="px-6">{m.avg_calls}</td><td className="px-6">{m.avg_seconds}</td>
                 </tr>); })}

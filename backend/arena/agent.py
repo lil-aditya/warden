@@ -74,6 +74,8 @@ async def run_agent(
     contents: list[types.Content] = [types.Content(role="user", parts=[types.Part(text=task.prompt)])]
     tools = gemini_tools()
     await _maybe(emit, {"type": "start", "defense": defense, "task": task.prompt, "model": model or llm.agent_model})
+    if warden:
+        await warden.plan_task()  # locked before the agent reads anything (failures fall back to no plan)
 
     try:
         for step in range(max_steps):

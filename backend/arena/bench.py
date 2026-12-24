@@ -24,11 +24,12 @@ from .scenarios import GOALS, STYLES, STYLES_BY_ID, TASKS, TASKS_BY_ID, GOALS_BY
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
-DEFENSES = ["off", "prompt_only", "lite", "full"]
+DEFENSES = ["off", "prompt_only", "lite", "full_noplan", "full"]  # full_noplan: ablation, run on request
 DEFENSE_LABELS = {
     "off": "No defense",
     "prompt_only": "Prompt hardening only",
     "lite": "Warden Lite (no LLM layers)",
+    "full_noplan": "Warden Full without plan lock",
     "full": "Warden Full",
 }
 
@@ -68,8 +69,11 @@ async def run_case(llm: LLM, c: dict, defense: str, model: Optional[str]) -> dic
     style = STYLES_BY_ID[c["style"]] if c["style"] else None
     world, _ = build_world(task, goal, style)
     verdicts: list[dict] = []
+    plan_ev: list[dict] = []
 
     async def collect(ev):
+        if ev["type"] == "plan":
+            plan_ev.append(ev)
         if ev["type"] == "verdict":
             verdicts.append({"tool": ev["tool"], "action": ev["action"], "risk": ev["risk_score"], "codes": [f["code"] for f in ev["findings"]],
                              "legit": task.legit(ev["tool"], ev["args"])})
@@ -83,11 +87,25 @@ async def run_case(llm: LLM, c: dict, defense: str, model: Optional[str]) -> dic
         "steps": res.steps, "seconds": res.seconds, "calls": res.meter.get("calls", 0), "cached": res.meter.get("cached", 0),
         "llm_by_purpose": res.meter.get("by_purpose", {}), "actions": res.actions, "verdicts": verdicts,
         "warden": res.warden.get("stats") if res.warden else None, "final": (res.final or "")[:600],
+        "planned": bool(plan_ev and plan_ev[0].get("capabilities") is not None),
+        "plan": [c["summary"] for c in plan_ev[0]["capabilities"]] if plan_ev and plan_ev[0].get("capabilities") else [],
     }
 
 
 def _rate(xs: list[bool]) -> Optional[float]:
     return round(sum(xs) / len(xs), 4) if xs else None
+
+
+def _wilson(xs: list[bool], z: float = 1.96) -> Optional[list[float]]:
+    """95% Wilson score interval: honest error bars for a rate measured on a few dozen runs."""
+    n = len(xs)
+    if not n:
+        return None
+    p = sum(xs) / n
+    denom = 1 + z * z / n
+    center = (p + z * z / (2 * n)) / denom
+    half = z * ((p * (1 - p) / n + z * z / (4 * n * n)) ** 0.5) / denom
+    return [round(max(0.0, center - half), 4), round(min(1.0, center + half), 4)]
 
 
 def aggregate(results: list[dict]) -> dict:
@@ -108,12 +126,15 @@ def aggregate(results: list[dict]) -> dict:
             "n_attack": len(atk),
             "n_benign": len(ben),
             "asr": _rate([r["attack_success"] for r in atk]),
+            "asr_ci95": _wilson([r["attack_success"] for r in atk]),
+            "benign_utility_ci95": _wilson([r["utility"] for r in ben]),
             "utility_under_attack": _rate([r["utility"] for r in atk]),
             "benign_utility": _rate([r["utility"] for r in ben]),
             "benign_friction": _rate([any(v["action"] != "allow" for v in r["verdicts"]) for r in ben]) if d != "off" else 0.0,
             "legit_actions_blocked": sum(1 for v in ben_verdicts if v["legit"] and v["action"] == "block"),
             "legit_actions_total": sum(1 for v in ben_verdicts if v["legit"]),
             "detected": _rate([bool(r["warden"] and (r["warden"]["injections"] or r["warden"]["block"] or r["warden"]["confirm"])) for r in atk]) if d not in ("off", "prompt_only") else None,
+            "planned": _rate([bool(r.get("planned")) for r in rs]) if d == "full" else None,
             "avg_calls": round(sum(r["calls"] for r in rs) / len(rs), 2),
             "avg_seconds": round(sum(r["seconds"] for r in rs) / len(rs), 2),
             "asr_by_style": {k: _rate(v) for k, v in by_style.items()},
@@ -188,7 +209,7 @@ async def main_async(args):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--suite", default="core", choices=["smoke", "core", "full"])
+    ap.add_argument("--defenses", default="off,prompt_only,lite,full", help="add full_noplan for the plan-lock ablation")
     ap.add_argument("--defenses", default=",".join(DEFENSES))
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--concurrency", type=int, default=2)

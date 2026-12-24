@@ -50,6 +50,8 @@ def normalize_with_map(text: str) -> tuple[str, list[int]]:
     source character it came from (and one extra entry for the end), so spans found
     in the normalized text can be mapped back onto the original.
     """
+    if text.isascii():
+        return text, list(range(len(text) + 1))  # fast path: plain ASCII has nothing to undo (no Cf, no confusables, NFKC-stable)
     out: list[str] = []
     idx: list[int] = []
     for i, ch in enumerate(text):
@@ -74,6 +76,8 @@ def map_span(idx: list[int], s: int, e: int) -> tuple[int, int]:
 
 
 def fold(text: str) -> str:
+    if text.isascii():
+        return text
     return normalize_with_map(text)[0]
 
 
