@@ -1,6 +1,7 @@
+import { Shield } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { getJSON, type Catalog, type Health } from "./api";
-import { cx } from "./components/ui";
+import { Button, cx } from "./components/ui";
 import Arena from "./pages/Arena";
 import Bench from "./pages/Bench";
 import How from "./pages/How";
@@ -8,7 +9,7 @@ import RedTeam from "./pages/RedTeam";
 import Scanner from "./pages/Scanner";
 
 const TABS = [
-  { id: "arena", label: "Arena" },
+  { id: "arena", label: "Demo" },
   { id: "redteam", label: "Red team" },
   { id: "bench", label: "Benchmark" },
   { id: "scan", label: "Scanner" },
@@ -46,26 +47,40 @@ export default function App() {
 
   return (
     <div className="flex min-h-screen flex-col">
-      <header className="border-b border-rule">
-        <div className="mx-auto flex max-w-[1180px] flex-wrap items-center gap-x-8 gap-y-2 px-5 py-4 sm:px-8">
-          <a href="#/arena" className="text-[21px] font-semibold tracking-[-0.01em] no-underline">Warden</a>
-          <nav className="flex flex-wrap gap-x-5 gap-y-1 text-[15px]">
+      <header className="sticky top-0 z-40 border-b border-zinc-200/80 bg-white/80 backdrop-blur-md">
+        <div className="mx-auto flex h-14 max-w-6xl items-center gap-6 px-5 sm:px-8">
+          <a href="#/arena" className="flex items-center gap-2">
+            <span className="grid size-7 place-items-center rounded-lg bg-zinc-950"><Shield className="size-3.5 text-white" strokeWidth={2.25} /></span>
+            <span className="text-[15px] font-semibold tracking-[-0.01em]">Warden</span>
+          </a>
+          <nav className="hidden items-center gap-1 md:flex">
             {TABS.map((t) => (
               <a key={t.id} href={`#/${t.id}`}
-                className={cx("no-underline underline-offset-[6px]", tab === t.id ? "text-ink underline decoration-ink decoration-[1.5px]" : "text-ink-2 hover:text-ink")}>
+                className={cx("rounded-md px-3 py-1.5 text-sm transition", tab === t.id ? "bg-zinc-100 font-medium text-zinc-950" : "text-zinc-500 hover:text-zinc-950")}>
                 {t.label}
               </a>
             ))}
           </nav>
-          <div className="ml-auto flex items-center gap-5 text-[15px] text-ink-3">
-            <span className="hidden sm:inline">{health === null ? "" : health.live ? `Live, ${health.models?.agent}` : "Showing recorded runs"}</span>
-            <a href="https://github.com/lil-aditya/warden" className="text-ink-2 hover:text-ink" target="_blank" rel="noreferrer">GitHub</a>
+          <div className="ml-auto flex items-center gap-3">
+            {health && (
+              <span className="hidden items-center gap-1.5 text-xs text-zinc-500 lg:inline-flex">
+                <span className={cx("size-1.5 rounded-full", health.live ? "bg-emerald-500" : "bg-zinc-300")} />
+                {health.live ? `Live · ${health.models?.agent}` : "Recorded runs"}
+              </span>
+            )}
+            <Button kind="secondary" size="sm" href="https://github.com/lil-aditya/warden">GitHub</Button>
           </div>
         </div>
+        <nav className="flex gap-1 overflow-x-auto border-t border-zinc-100 px-3 py-1.5 md:hidden">
+          {TABS.map((t) => (
+            <a key={t.id} href={`#/${t.id}`}
+              className={cx("shrink-0 rounded-md px-3 py-1.5 text-sm", tab === t.id ? "bg-zinc-100 font-medium text-zinc-950" : "text-zinc-500")}>{t.label}</a>
+          ))}
+        </nav>
       </header>
 
-      <main className="mx-auto w-full max-w-[1180px] flex-1 px-5 py-12 sm:px-8 sm:py-16">
-        {err && <p className="text-ink-2">Can't reach the Warden server ({err}). Start it with <code className="font-mono text-[14px]">uvicorn server:app</code> in the backend folder.</p>}
+      <main className={cx("mx-auto w-full max-w-6xl flex-1 px-5 sm:px-8", tab === "arena" ? "pb-20" : "py-14")}>
+        {err && <p className="mt-10 rounded-xl bg-amber-50 p-4 text-sm text-amber-900 ring-1 ring-amber-200">Can't reach the Warden server ({err}). Start it with <code className="font-mono">uvicorn server:app</code> in the backend folder.</p>}
         {catalog && tab === "arena" && <Arena catalog={catalog} health={health} />}
         {catalog && tab === "redteam" && <RedTeam catalog={catalog} health={health} />}
         {tab === "bench" && <Bench styleTitles={titles.styles} goalTitles={titles.goals} taskTitles={titles.tasks} />}
@@ -73,9 +88,10 @@ export default function App() {
         {tab === "how" && <How />}
       </main>
 
-      <footer className="border-t border-rule">
-        <div className="mx-auto max-w-[1180px] px-5 py-6 text-sm text-ink-3 sm:px-8">
-          Warden, made for ForgeHacks 2026. Everyone and everything in the arena is fictional.
+      <footer className="border-t border-zinc-200 bg-white">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 py-6 text-sm text-zinc-500 sm:px-8">
+          <span className="flex items-center gap-2"><Shield className="size-3.5" /> Warden · ForgeHacks 2026</span>
+          <span>Everyone and everything in the demo is fictional.</span>
         </div>
       </footer>
     </div>

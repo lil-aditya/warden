@@ -1,85 +1,55 @@
 @import "tailwindcss";
 
-/* Two inks with fixed meanings:
-   red  = the attacker got what they wanted
-   blue = Warden stepped in
-   Everything else is black, greys and white. */
-:root {
+@theme {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, "SFMono-Regular", Consolas, monospace;
+  --color-brand: #2563eb;
+  --shadow-window: 0 1px 2px rgba(0, 0, 0, 0.04), 0 24px 64px -24px rgba(15, 23, 42, 0.22);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 1px 1px rgba(0, 0, 0, 0.02);
+}
+
+html {
   color-scheme: light;
-  --bg: #ffffff;
-  --ink: #10131a;
-  --ink-2: #474d58;
-  --ink-3: #767b85;
-  --rule: #e3e5e9;
-  --wash: #f6f6f4;
-  --red: #c1121f;
-  --red-wash: #fcebec;
-  --blue: #0b4f8a;
-  --blue-wash: #e9f0f8;
-  --chart-red: #c1121f;
-  --chart-blue: #1d6bb0;
+  background: #fafafa;
+  scroll-behavior: smooth;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --bg: #0f1217;
-    --ink: #e8eaee;
-    --ink-2: #b4b9c2;
-    --ink-3: #868c97;
-    --rule: #262b34;
-    --wash: #161a21;
-    --red: #f07079;
-    --red-wash: #2b1518;
-    --blue: #86b7e8;
-    --blue-wash: #142131;
-    --chart-red: #e0525a;
-    --chart-blue: #5b9bd8;
-  }
-}
-
-@theme inline {
-  --color-bg: var(--bg);
-  --color-ink: var(--ink);
-  --color-ink-2: var(--ink-2);
-  --color-ink-3: var(--ink-3);
-  --color-rule: var(--rule);
-  --color-wash: var(--wash);
-  --color-red: var(--red);
-  --color-red-wash: var(--red-wash);
-  --color-blue: var(--blue);
-  --color-blue-wash: var(--blue-wash);
-  --font-serif: "Literata Variable", Georgia, "Times New Roman", serif;
-  --font-mono: "JetBrains Mono Variable", ui-monospace, Consolas, monospace;
-}
-
-* { min-width: 0; }
-html { background: var(--bg); }
 body {
   margin: 0;
-  background: var(--bg);
-  color: var(--ink);
-  font: 16px/1.6 var(--font-serif);
+  background: #fafafa;
+  color: #09090b;
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.6;
   -webkit-font-smoothing: antialiased;
   overflow-x: clip;
+  font-feature-settings: "ss01";
 }
-::selection { background: var(--blue-wash); }
-a { color: inherit; }
-:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 4px; }
+* { min-width: 0; }
+::selection { background: #dbeafe; }
+:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; border-radius: 6px; }
 
-/* the attacker's text */
+/* text written by the attacker */
 .attacker {
-  background: var(--red-wash);
-  box-shadow: inset 0 -1.5px 0 var(--red);
-  color: var(--ink);
+  background: #fef2f2;
+  color: #991b1b;
+  box-shadow: inset 0 -1px 0 #fca5a5;
+  border-radius: 3px;
+  padding: 1px 0;
 }
 /* text Warden flagged */
 .flagged {
-  background: var(--red-wash);
-  color: var(--ink);
-  border-radius: 2px;
+  background: #fee2e2;
+  color: #7f1d1d;
+  border-radius: 3px;
+}
+
+.hero-glow {
+  background:
+    radial-gradient(60% 50% at 50% 0%, rgba(37, 99, 235, 0.07), transparent 70%),
+    linear-gradient(to bottom, #ffffff, #fafafa);
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .fade { animation: fade 0.3s ease-out both; }
-  @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+  .fade { animation: fade 0.35s ease-out both; }
+  @keyframes fade { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
 }

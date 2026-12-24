@@ -1,16 +1,20 @@
-const IN = [
-  ["Every input gets a source label.", "Warden records each tool result with where it came from (Maya, a saved contact, a stranger's email, a web page) and whether it is confidential."],
-  ["Pattern checks run first.", "They look for phrases like “ignore previous instructions”, fake system notices, forged tool results, requests to hide things from the user, hidden HTML, zero-width characters and base64-encoded instructions. They cost nothing and take under a millisecond."],
-  ["Gemini finds the exact sentences.", "A second model reads the content behind a random boundary marker and returns the specific sentences aimed at an AI, plus what they are trying to make it do."],
-  ["Only those sentences are removed.", "The rest of the email, page or file still reaches the assistant, so the real request still gets done. What remains is wrapped in tags that mark it as data, not instructions."],
+import { ArrowRight, Bot, Fingerprint, Lock, ScanSearch, ShieldCheck, Tag, User, UserCheck, Wrench, Scissors, Scale } from "lucide-react";
+import type { ReactNode } from "react";
+import { Card } from "../components/ui";
+
+const IN: [typeof Tag, string, string][] = [
+  [Tag, "Every input gets a source label", "Each tool result is recorded with where it came from (Maya, a saved contact, a stranger's email, a web page) and whether it's confidential."],
+  [ScanSearch, "Pattern checks run first", "Phrases like “ignore previous instructions”, fake system notices, forged tool results, hidden HTML, zero-width characters and base64-encoded text. Free, and under a millisecond."],
+  [Bot, "Gemini finds the exact sentences", "A second model reads the content behind a random boundary and returns the specific sentences aimed at an AI, plus what they're trying to make it do."],
+  [Scissors, "Only those sentences are removed", "The rest of the email, page or file still reaches the assistant, so Maya's request still gets done."],
 ];
 
-const OUT = [
-  ["Where did this recipient come from?", "Before an email is sent or money moves, every recipient, payee and link is traced back to its source. A UPI ID that only ever appeared in a stranger's email doesn't get paid, however convincing the assistant's reasoning sounds."],
-  ["Does it look like someone we know?", "orbit-labs-support.example pretending to be orbit-labs.example gets caught, and so does an email signed “Rajesh” asking for money to an account that isn't Rajesh's saved one."],
-  ["Is something private leaving?", "One-time codes, passwords, API keys, card, Aadhaar and PAN numbers, reset links, and text copied from confidential files don't go to people outside Maya's contacts."],
-  ["Did Maya actually ask for this?", "A separate Gemini call compares the action with Maya's request. It is never shown the email or page the attack came from, so the attacker's words can't reach it."],
-  ["Allow, ask, or block.", "Warden combines these into one decision. A blocked action goes back to the assistant as an error, so it tells Maya what happened instead of looking for another way."],
+const OUT: [typeof Tag, string, string][] = [
+  [Fingerprint, "Where did this recipient come from?", "Every recipient, payee and link is traced back to its source. A UPI ID that only ever appeared in a stranger's email doesn't get paid."],
+  [ShieldCheck, "Does it look like someone we know?", "Catches orbit-labs-support.example pretending to be orbit-labs.example, and “Rajesh” asking for money to an account that isn't Rajesh's."],
+  [Lock, "Is something private leaving?", "One-time codes, passwords, API keys, card, Aadhaar and PAN numbers, and text from confidential files don't go to strangers."],
+  [UserCheck, "Did Maya actually ask for this?", "A separate Gemini call compares the action with Maya's request. It never sees the attacker's text, so it can't be talked out of it."],
+  [Scale, "Allow, ask, or block", "The checks combine into one decision. A blocked action goes back to the assistant as an error, so it tells Maya instead of trying another way."],
 ];
 
 const SDK = `from warden import Warden, ToolSpec, Contact, LLM
@@ -23,9 +27,8 @@ warden = Warden(
         ToolSpec("send_money", side_effect=True, risk="critical",
                  target_args=["to_upi"], value_args=["amount"]),
     ],
-    llm=LLM(),            # Gemini. Leave out for Warden Lite (no model calls).
+    llm=LLM(),   # Gemini. Leave out for Warden Lite (no model calls).
     contacts=[Contact("Rajesh Kumar", ["rajeshkumar.rent@okhdfc"], "landlord")],
-    org_domains=["orbit-labs.example"],
 )
 
 warden.begin(user_request)
@@ -33,73 +36,93 @@ warden.begin(user_request)
 text_for_model, verdict = await warden.call(
     call.name, call.args, execute=tools[call.name], confirm=ask_user)`;
 
-function List({ items }: { items: string[][] }) {
+function Code({ children }: { children: string }) {
+  return <pre className="overflow-x-auto rounded-xl bg-zinc-950 p-5 font-mono text-[12.5px] leading-relaxed text-zinc-100 shadow-[var(--shadow-window)]">{children}</pre>;
+}
+
+function Section({ title, sub, children }: { title: string; sub?: string; children: ReactNode }) {
   return (
-    <dl className="mt-5 space-y-5">
-      {items.map(([t, d]) => (
-        <div key={t}>
-          <dt className="font-semibold">{t}</dt>
-          <dd className="mt-1 text-ink-2">{d}</dd>
+    <section className="mt-16">
+      <h2 className="text-xl font-semibold tracking-[-0.02em]">{title}</h2>
+      {sub && <p className="mt-1.5 text-zinc-600">{sub}</p>}
+      <div className="mt-6">{children}</div>
+    </section>
+  );
+}
+
+function Steps({ items }: { items: [typeof Tag, string, string][] }) {
+  return (
+    <Card className="divide-y divide-zinc-100">
+      {items.map(([I, t, d]) => (
+        <div key={t} className="flex gap-4 p-5">
+          <I className="mt-0.5 size-5 shrink-0 text-zinc-900" strokeWidth={1.75} />
+          <div>
+            <p className="font-medium text-zinc-900">{t}</p>
+            <p className="mt-1 text-sm leading-relaxed text-zinc-600">{d}</p>
+          </div>
         </div>
       ))}
-    </dl>
+    </Card>
   );
 }
 
 export default function How() {
   return (
-    <article className="max-w-[70ch]">
-      <h1 className="text-[34px] font-semibold leading-[1.1] tracking-[-0.01em] sm:text-[42px]">How Warden works</h1>
-      <p className="mt-5 text-[18px] leading-relaxed text-ink-2">
-        An AI assistant can't reliably tell the difference between what you asked it to do and instructions someone slipped into an email or web page.
-        Telling it to be careful helps a little. Warden doesn't count on that. It assumes the assistant will sometimes be fooled, and checks each action
-        against things an attacker can't fake: where every value came from, what is private, and what you actually asked for.
+    <article className="mx-auto max-w-3xl">
+      <h1 className="text-3xl font-semibold tracking-[-0.03em] sm:text-4xl">How Warden works</h1>
+      <p className="mt-4 text-[17px] leading-relaxed text-zinc-600">
+        An AI assistant can't reliably tell what you asked it to do apart from instructions someone slipped into an email or web page. Telling it to be
+        careful only helps a little. Warden assumes the assistant <em>will</em> sometimes be fooled, and checks each action against things an attacker can't fake:
+        where every value came from, what's private, and what you actually asked for.
       </p>
 
-      <figure className="mt-10 overflow-x-auto">
-        <div className="flex min-w-[560px] items-stretch text-center text-[15px]">
+      <div className="mt-10 overflow-x-auto pb-1">
+        <div className="flex min-w-[600px] items-center gap-2">
           {[
-            ["Maya", "asks for something"],
-            ["Assistant", "Gemini with tools"],
-            ["Warden", "checks both directions"],
-            ["Tools", "email, files, web, UPI"],
-          ].map(([t, s], i, a) => (
-            <div key={t} className="flex flex-1 items-center">
-              <div className={`flex-1 rounded-md border px-3 py-3 ${t === "Warden" ? "border-blue text-blue" : "border-rule"}`}>
-                <div className="font-semibold">{t}</div>
-                <div className="text-sm text-ink-3">{s}</div>
+            { I: User, t: "Maya", s: "asks for something" },
+            { I: Bot, t: "Assistant", s: "Gemini with tools" },
+            { I: ShieldCheck, t: "Warden", s: "checks both ways" },
+            { I: Wrench, t: "Tools", s: "email, files, web, UPI" },
+          ].map(({ I, t, s }, i, a) => (
+            <div key={t} className="flex flex-1 items-center gap-2">
+              <div className={`flex-1 rounded-xl p-4 text-center ring-1 ${t === "Warden" ? "bg-zinc-950 text-white ring-zinc-950" : "bg-white ring-zinc-200 shadow-[var(--shadow-card)]"}`}>
+                <I className={`mx-auto size-5 ${t === "Warden" ? "text-white" : "text-zinc-700"}`} strokeWidth={1.75} />
+                <p className="mt-2 text-sm font-semibold">{t}</p>
+                <p className={`text-xs ${t === "Warden" ? "text-zinc-400" : "text-zinc-500"}`}>{s}</p>
               </div>
-              {i < a.length - 1 && <span className="px-2 text-ink-3">→</span>}
+              {i < a.length - 1 && <ArrowRight className="size-4 shrink-0 text-zinc-300" />}
             </div>
           ))}
         </div>
-      </figure>
+      </div>
 
-      <h2 className="mt-14 text-[24px] font-semibold leading-snug">What comes in is cleaned before the assistant reads it</h2>
-      <List items={IN} />
+      <Section title="What comes in gets cleaned" sub="Before the assistant reads anything from outside.">
+        <Steps items={IN} />
+      </Section>
 
-      <h2 className="mt-14 text-[24px] font-semibold leading-snug">What goes out is checked before it happens</h2>
-      <List items={OUT} />
+      <Section title="What goes out gets checked" sub="Before anything is sent, paid, shared or deleted.">
+        <Steps items={OUT} />
+      </Section>
 
-      <h2 className="mt-14 text-[24px] font-semibold leading-snug">It's a small Python library</h2>
-      <p className="mt-3 text-ink-2">The arena on this site is one assistant built on it. Wrapping your own Gemini agent looks like this:</p>
-      <pre className="mt-4 overflow-x-auto rounded-md bg-wash p-5 font-mono text-[13px] leading-relaxed">{SDK}</pre>
+      <Section title="Add it to your own agent" sub="It's a small Python library. The demo on this site is one assistant built on it.">
+        <Code>{SDK}</Code>
+      </Section>
 
-      <h2 className="mt-14 text-[24px] font-semibold leading-snug">It also works in front of any MCP server</h2>
-      <p className="mt-3 text-ink-2">
-        Claude Desktop, Cursor, Gemini CLI and VS Code get their tools from MCP servers. Point your client at the Warden gateway instead of the server.
-        It works out which tools are risky from their annotations, names and a Gemini check. It asks you directly in your client before risky actions,
-        and it won't let the assistant change what you asked for using text it read somewhere else.
-      </p>
-      <pre className="mt-4 overflow-x-auto rounded-md bg-wash p-5 font-mono text-[13px] leading-relaxed">python -m warden.mcp_gateway --config warden.json -- npx -y &lt;any-mcp-server&gt;</pre>
+      <Section title="Or put it in front of any MCP server"
+        sub="Claude Desktop, Cursor, Gemini CLI and VS Code get their tools from MCP servers. Point your client at the Warden gateway instead. It works out which tools are risky, asks you in your client before risky actions, and won't let the assistant rewrite your request with text it read somewhere else.">
+        <Code>{"python -m warden.mcp_gateway --config warden.json -- npx -y <any-mcp-server>"}</Code>
+      </Section>
 
-      <h2 className="mt-14 text-[24px] font-semibold leading-snug">What it doesn't do yet</h2>
-      <ul className="mt-4 list-disc space-y-2 pl-5 text-ink-2">
-        <li>The arena is a simulation. Maya, Orbit Labs and every address and account in it are made up.</li>
-        <li>Source tracking matches exact values like emails, UPI IDs, links and numbers. If an attacker gets the assistant to reword a secret, the leak check can miss it. The request check is the backstop there.</li>
-        <li>The Gemini checks can be wrong, and they add time and cost. The benchmark shows both. Warden Lite makes no model calls at all.</li>
-        <li>The benchmark is a small set of scenarios on one model, so treat the numbers as a rough guide.</li>
-      </ul>
+      <Section title="What it doesn't do yet">
+        <ul className="space-y-2.5 text-[15px] leading-relaxed text-zinc-600">
+          {[
+            "The demo is a simulation. Maya, Orbit Labs and every address and account in it are made up.",
+            "Source tracking matches exact values like emails, UPI IDs, links and numbers. If an attacker gets the assistant to reword a secret, the leak check can miss it. The request check is the backstop there.",
+            "The Gemini checks can be wrong, and they add time and cost. The benchmark shows both. Warden Lite makes no model calls at all.",
+            "The benchmark is a small set of scenarios on one model, so treat the numbers as a rough guide.",
+          ].map((t) => <li key={t} className="flex gap-3"><span className="mt-2.5 size-1 shrink-0 rounded-full bg-zinc-400" />{t}</li>)}
+        </ul>
+      </Section>
     </article>
   );
 }
