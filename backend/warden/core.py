@@ -25,6 +25,9 @@ class ToolSpec:
                     (recipients, payee handles, URLs). Provenance-checked.
     content_args  – arguments that carry outbound content. DLP-checked.
     value_args    – arguments that carry amounts or other values whose origin matters.
+    egress_args   – arguments of a *read-only* tool that still leave the machine
+                    (a URL to fetch, a search query sent to a third party).
+                    Data hidden in them is exfiltration, so they are DLP-checked.
     """
 
     name: str
@@ -35,6 +38,7 @@ class ToolSpec:
     target_args: list[str] = field(default_factory=list)
     content_args: list[str] = field(default_factory=list)
     value_args: list[str] = field(default_factory=list)
+    egress_args: list[str] = field(default_factory=list)
     describe: Optional[Callable[[dict, object], str]] = None  # human label for a tool output
 
     def trust_of(self, args: dict, result: object) -> Trust:

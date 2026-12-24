@@ -242,7 +242,9 @@ async def scan(body: ScanBody):
     out["used_llm"] = bool(llm)
     from warden import redact
 
-    out["redacted"] = redact(body.text, res.spans) if res.verdict == "injection" else body.text
+    from warden.textnorm import strip_invisible
+
+    out["redacted"] = strip_invisible(redact(body.text, res.spans) if res.verdict == "injection" else body.text)
     return out
 
 

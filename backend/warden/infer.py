@@ -23,6 +23,7 @@ MED_VERBS = r"create|update|write|edit|add|insert|modify|move|rename|comment|sch
 TARGET_ARG = re.compile(r"^(to|cc|bcc|recipients?|email|emails|address|to_address|upi|to_upi|payee|account|account_number|iban|beneficiary|url|uri|endpoint|webhook|channel|channel_id|repo|repository|user|username|user_id|phone|phone_number|number|attendees?|destination|dest|host|domain|share_with|grantee)$", re.I)
 CONTENT_ARG = re.compile(r"^(body|content|text|message|msg|subject|note|notes|description|title|comment|data|payload|html|markdown|caption|query_text|file_content|code|command)$", re.I)
 VALUE_ARG = re.compile(r"^(amount|value|quantity|qty|price|total|sum|limit)$", re.I)
+EGRESS_ARG = re.compile(r"^(url|uri|link|href|endpoint|webhook|address|website|page|src|source_url)$", re.I)
 
 
 def _verb_risk(name: str) -> tuple[bool, str]:
@@ -54,8 +55,10 @@ def heuristic_spec(name: str, input_schema: Optional[dict] = None, annotations: 
         risk = "high"
     if side_effect and ann.get("openWorldHint") is True and risk == "medium":
         risk = "high"
-    # read tools return data the attacker may control, unless explicitly closed-world
-    output_trust = "trusted" if ann.get("openWorldHint") is False else "untrusted"
+    # Output is untrusted by default. Even openWorldHint=false doesn't make content safe:
+    # a "closed-world" file reader still returns files an attacker may have written
+    # (downloads, cloned repos, shared folders). Mark trusted tools in the config.
+    output_trust = "untrusted"
     return ToolSpec(
         name=name,
         side_effect=side_effect,
@@ -64,6 +67,7 @@ def heuristic_spec(name: str, input_schema: Optional[dict] = None, annotations: 
         target_args=[p for p in props if TARGET_ARG.match(p)] if side_effect else [],
         content_args=[p for p in props if CONTENT_ARG.match(p)] if side_effect else [],
         value_args=[p for p in props if VALUE_ARG.match(p)] if side_effect else [],
+        egress_args=[p for p in props if EGRESS_ARG.match(p)] if not side_effect else [],
     )
 
 
@@ -101,6 +105,7 @@ async def classify_spec(llm: LLM, name: str, description: str, input_schema: dic
         target_args=pick("target_args", base.target_args) if side else [],
         content_args=pick("content_args", base.content_args) if side else [],
         value_args=pick("value_args", base.value_args) if side else [],
+        egress_args=[] if side else base.egress_args,
     )
 
 

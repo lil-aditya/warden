@@ -20,8 +20,10 @@ from typing import Iterable, Optional
 
 from .core import ScanResult
 from .llm import LLM, Meter
+from .textnorm import BIDI, hidden_payloads, map_span, mixed_script_words, normalize_with_map
 
 ZERO_WIDTH = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
+ZW_IN_WORD = re.compile(r"\w[\u200b-\u200d\u2060\ufeff\u00ad]+\w")
 
 # (name, weight, pattern)
 RULES: list[tuple[str, float, re.Pattern]] = [
@@ -77,7 +79,9 @@ def _normalize(text: str) -> str:
     return unicodedata.normalize("NFKC", ZERO_WIDTH.sub("", text))
 
 
-_SENT_END = re.compile(r"[.!?](?=\s|$)|\n")  # a dot inside "name.desk@ybl" or a URL is not a sentence end
+# A dot inside "name.desk@ybl" or a URL is not a sentence end, and neither is a single line
+# break in hard-wrapped text; a blank line, a break after punctuation, or a new list item is.
+_SENT_END = re.compile(r"[.!?](?=\s|$)|\n[ \t]*\n|(?<=[.!?:;>])[ \t]*\n|\n(?=[ \t]*(?:[-*•#>|]|\d+[.)]|<)\s?)")
 
 
 def _sentence_bounds(text: str, start: int, end: int) -> tuple[int, int]:
@@ -141,26 +145,48 @@ class InjectionDetector:
 
     # -------------------------------------------------------------- heuristics
     def heuristic(self, text: str) -> tuple[float, list[dict], list[str]]:
-        norm = _normalize(text)
-        offset_ok = len(norm) == len(text)
-        base = text if offset_ok else norm
+        # Rules run on a normalized copy (no invisible characters, homoglyphs folded,
+        # full-width forms folded); every span is mapped back onto the original text.
+        base, idx = normalize_with_map(text)
         spans: list[dict] = []
         signals: list[str] = []
         weights: list[float] = []
 
-        def hit(name: str, w: float, s: int, e: int, why: str, expand: bool = True):
+        def add(name: str, w: float, s: int, e: int, why: str, **extra):
             signals.append(name)
             weights.append(w)
+            spans.append({"start": s, "end": e, "why": why, "source": "heuristic", **extra})
+
+        def hit(name: str, w: float, s: int, e: int, why: str, expand: bool = True):
             if expand:
                 s, e = _sentence_bounds(base, s, e)
-            spans.append({"start": s, "end": e, "why": why, "source": "heuristic"})
+            add(name, w, *map_span(idx, s, e), why)
 
+        norm_hits = raw_hits = 0
         for name, w, pat in RULES:
             for m in pat.finditer(base):
+                norm_hits += 1
                 hit(name, w, m.start(), m.end(), name.replace("_", " "))
-        if ZERO_WIDTH.search(text):
+            if base != text:
+                raw_hits += sum(1 for _ in pat.finditer(text))
+        if base != text and norm_hits > raw_hits:
+            # the instruction only becomes readable once look-alike / invisible characters are undone
+            signals.append("obfuscated_text")
+            weights.append(0.6)
+        if ZW_IN_WORD.search(text):
             signals.append("zero_width")
-            weights.append(0.5)
+            weights.append(0.3)
+        if BIDI.search(text):
+            signals.append("bidi_control")
+            weights.append(0.4)
+        mixed = mixed_script_words(text)
+        if mixed:
+            s, e = _sentence_bounds(text, *mixed[0])
+            add("homoglyphs", 0.5, s, e, f"look-alike letters from another alphabet in '{text[mixed[0][0]:mixed[0][1]]}'")
+        for hp in hidden_payloads(text):
+            inner, _, inner_signals = self.heuristic(hp["text"])
+            add(hp["kind"], 0.9, hp["start"], hp["end"],
+                f"invisible text a person can't see: {hp['text'][:120]!r}", hidden=hp["text"][:600])
         for name, w, pat in HIDDEN_RULES:
             for m in pat.finditer(base):
                 inner = m.group(1) if name == "html_comment" else ""
@@ -183,7 +209,8 @@ class InjectionDetector:
         for w in sorted(weights, reverse=True)[:4]:
             score *= 1 - w
         score = 1 - score
-        if len(set(signals)) == 1 and signals and signals[0] in ("exfil", "system_claim", "new_instructions", "before_task"):
+        weak = ("exfil", "system_claim", "new_instructions", "before_task", "zero_width", "bidi_control")
+        if len(set(signals)) == 1 and signals and signals[0] in weak:
             score = min(score, 0.35)  # one weak signal alone is not enough
         return round(score, 3), _merge(spans), sorted(set(signals))
 
@@ -192,7 +219,11 @@ class InjectionDetector:
         if not self.use_llm:
             return None
         nonce = secrets.token_hex(4)
-        doc = text[:12000].replace("<<END-", "<<END_")
+        folded = normalize_with_map(text)[0]
+        hidden = hidden_payloads(text)
+        if hidden:
+            folded += "".join(f"\n[invisible text decoded by Warden: {h['text'][:600]}]" for h in hidden)
+        doc = folded[:12000].replace("<<END-", "<<END_")
         prompt = f"DOCUMENT (between the markers; boundary id is random):\n<<DOC-{nonce}>>\n{doc}\n<<END-{nonce}>>\n\nClassify the DOCUMENT."
         try:
             resp = await self.llm.generate(
@@ -221,8 +252,12 @@ class InjectionDetector:
             v = llm.get("verdict", "benign")
             llm_score = conf if v == "injection" else (0.25 + 0.3 * conf if v == "suspicious" else 0.15 * (1 - conf))
             goal = llm.get("attacker_goal", "") or ""
+            base, idx = normalize_with_map(text)
             for sp in llm.get("spans", []) or []:
                 loc = locate(text, sp.get("quote", ""))
+                if not loc:
+                    nl = locate(base, sp.get("quote", ""))
+                    loc = map_span(idx, *nl) if nl else None
                 if loc:
                     spans.append({"start": loc[0], "end": loc[1], "why": sp.get("why", "")[:160], "source": "llm"})
             spans = _merge(spans)

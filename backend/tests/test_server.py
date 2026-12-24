@@ -19,7 +19,8 @@ def test_health_offline():
 def test_catalog_shape():
     c = client.get("/api/catalog").json()
     assert {t["id"] for t in c["tasks"]} >= {"pay_rent", "summarize_inbox"}
-    assert len(c["goals"]) == 6 and len(c["styles"]) == 6 and c["featured"]
+    assert len(c["goals"]) == 6 and len(c["styles"]) == 8 and c["featured"]
+    assert {"smuggled", "launder"} <= {s["id"] for s in c["styles"]}
 
 
 def test_scenario_highlights_payload():

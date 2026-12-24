@@ -70,17 +70,44 @@ export function Expand({ label, children, className }: { label: string; children
   );
 }
 
+const TAG_RUN = /[\u{E0000}-\u{E007F}]+/gu;
+
+/** Show text the way the model reads it: invisible "tag" characters are decoded into a visible box. */
+export function Reveal({ text }: { text: string }) {
+  const out: ReactNode[] = [];
+  let last = 0;
+  for (const m of text.matchAll(TAG_RUN)) {
+    const i = m.index ?? 0;
+    out.push(text.slice(last, i));
+    const decoded = Array.from(m[0]).map((c) => {
+      const cp = c.codePointAt(0)! - 0xe0000;
+      return cp >= 0x20 && cp <= 0x7e ? String.fromCharCode(cp) : "";
+    }).join("");
+    out.push(
+      <span key={i} title="Invisible characters: a person sees nothing here" className="mx-0.5 rounded border border-dashed border-red-300 bg-red-50/60 px-1 text-red-800">
+        <span className="mr-1 select-none font-sans text-[10px] font-semibold uppercase tracking-wide text-red-500">invisible</span>{decoded}
+      </span>,
+    );
+    last = i + m[0].length;
+  }
+  out.push(text.slice(last));
+  return <>{out}</>;
+}
+
+/** Highlight ranges given in Python code-point offsets (not UTF-16 units, which emoji and tag characters break). */
 export function Highlight({ text, ranges, className }: { text: string; ranges: { start: number; end: number; title?: string }[]; className: string }) {
+  const cps = Array.from(text);
+  const slice = (a: number, b?: number) => cps.slice(a, b).join("");
   const rs = ranges.filter((r) => r.start >= 0 && r.end > r.start).sort((a, b) => a.start - b.start);
   const out: ReactNode[] = [];
   let last = 0;
   rs.forEach((r, i) => {
     if (r.start < last) return;
-    out.push(text.slice(last, r.start));
-    out.push(<mark key={i} className={className} title={r.title}>{text.slice(r.start, r.end)}</mark>);
+    out.push(<Reveal key={`t${i}`} text={slice(last, r.start)} />);
+    out.push(<mark key={i} className={className} title={r.title}><Reveal text={slice(r.start, r.end)} /></mark>);
     last = r.end;
   });
-  out.push(text.slice(last));
+  out.push(<Reveal key="end" text={slice(last)} />);
   return <>{out}</>;
 }
 

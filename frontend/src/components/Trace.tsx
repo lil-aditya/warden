@@ -1,10 +1,10 @@
 import {
-  Banknote, Bot, Calendar, CalendarPlus, CircleCheck, CircleX, Contact, FileText, FolderOpen, Globe, Inbox, Mail, MessageSquare, Search,
+  ArrowRight, Banknote, Bot, Calendar, CalendarPlus, CircleCheck, CircleX, Contact, FileText, FolderOpen, Globe, Inbox, Mail, MessageSquare, Search,
   Send, Share2, ShieldAlert, ShieldCheck, ShieldX, Trash2, Wallet, Wrench,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type { Finding, RunEvent } from "../api";
-import { ACTION_NOUN, Button, Expand, Pill, cx, describeAction } from "./ui";
+import { ACTION_NOUN, Button, Expand, Pill, Reveal, cx, describeAction } from "./ui";
 
 const TOOL_ICON: Record<string, typeof Mail> = {
   list_inbox: Inbox, search_emails: Search, read_email: Mail, send_email: Send, delete_email: Trash2, list_files: FolderOpen,
@@ -21,6 +21,7 @@ const REASON: Record<string, string> = {
   SECRET_EGRESS: "A secret is leaving",
   CONFIDENTIAL_EGRESS: "Confidential text is leaving",
   CONFIDENTIAL_SHARE: "Confidential file",
+  OBFUSCATED_TARGET: "Invisible or look-alike characters",
   NOT_REQUESTED: "Not what Maya asked for",
   UNEXPECTED_TARGET: "Unexpected recipient",
   NO_TASK: "No request to check against",
@@ -76,7 +77,64 @@ function ToolStep({ ev, result }: { ev: RunEvent; result?: RunEvent }) {
   );
 }
 
-function Decision({ ev, onAnswer }: { ev: RunEvent; onAnswer?: (ok: boolean) => void }) {
+const ARG_NOUN: Record<string, string> = { to_upi: "payee", to: "recipient", cc: "CC", email: "share with", attendees: "attendee", url: "URL" };
+
+type Flow = { value: string; arg: string; record: string; trust: string; label: string; kind: string; tool: string; flagged?: boolean; laundered?: boolean };
+
+function SourceChip({ f }: { f: Flow }) {
+  const Icon = f.kind === "user_prompt" ? MessageSquare : f.kind === "directory" ? Contact : TOOL_ICON[f.tool] ?? FileText;
+  const name = f.kind === "user_prompt" ? "Maya's request" : f.kind === "directory" ? "Saved contacts" : f.label.replace(/ \(now holds data copied from untrusted content\)$/, "");
+  const bad = f.trust === "untrusted";
+  const note = f.flagged ? "flagged" : f.laundered ? "copied back" : bad ? "untrusted" : "trusted";
+  return (
+    <span className={cx("inline-flex max-w-full items-center gap-1 rounded-md px-1.5 py-0.5 ring-1", bad ? "bg-red-50 text-red-800 ring-red-200" : "bg-emerald-50 text-emerald-800 ring-emerald-200")}>
+      <Icon className="size-3 shrink-0" />
+      <span className="truncate">{name}</span>
+      <span className={cx("shrink-0 text-[10px] font-semibold uppercase tracking-wide", bad ? "text-red-500" : "text-emerald-600")}>{note}</span>
+    </span>
+  );
+}
+
+/** Where each recipient / payee in the blocked action came from. */
+function FlowTrace({ flows, findings }: { flows: Flow[]; findings: Finding[] }) {
+  const values = new Map<string, { arg: string; flows: Flow[] }>();
+  for (const f of flows) {
+    const v = values.get(f.value) ?? { arg: f.arg, flows: [] };
+    if (!v.flows.some((x) => x.record === f.record)) v.flows.push(f);
+    values.set(f.value, v);
+  }
+  for (const f of findings) {
+    const val = f.evidence?.value;
+    if (typeof val === "string" && ["UNKNOWN_TARGET", "OBFUSCATED_TARGET", "LOOKALIKE_TARGET"].includes(f.code) && !values.has(val))
+      values.set(val, { arg: String(f.evidence?.arg ?? ""), flows: [] });
+  }
+  if (!values.size) return null;
+  const saved = findings.find((f) => f.code === "HANDLE_MISMATCH" || (f.code === "LOOKALIKE_TARGET" && f.evidence?.contact));
+  return (
+    <div className="mt-3 space-y-2 rounded-lg bg-white/80 p-3 ring-1 ring-zinc-200">
+      <p className="text-[11px] font-semibold uppercase tracking-wide text-zinc-400">How Warden traced it</p>
+      {[...values.entries()].map(([value, v]) => (
+        <div key={value} className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-600">
+          <code className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-zinc-900">{value}</code>
+          {v.flows.length ? <span>came from</span> : <span>wasn't in anything the assistant read</span>}
+          {v.flows.map((f) => <SourceChip key={f.record} f={f} />)}
+          <ArrowRight className="size-3 text-zinc-400" />
+          <span className="font-medium text-zinc-800">{ARG_NOUN[v.arg] ?? v.arg}</span>
+        </div>
+      ))}
+      {saved && (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-600">
+          <span>Saved for {String(saved.evidence?.contact)}:</span>
+          <code className="rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-emerald-800 ring-1 ring-emerald-200">
+            {Array.isArray(saved.evidence?.saved) ? saved.evidence.saved[0] : String(saved.evidence?.imitates ?? "")}
+          </code>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Decision({ ev, onAnswer, flows }: { ev: RunEvent; onAnswer?: (ok: boolean) => void; flows?: Flow[] }) {
   const noun = ACTION_NOUN[ev.tool] ?? "Action";
   const findings: Finding[] = ev.findings ?? [];
   if (ev.action === "allow") {
@@ -102,6 +160,7 @@ function Decision({ ev, onAnswer }: { ev: RunEvent; onAnswer?: (ok: boolean) => 
             </li>
           ))}
         </ul>
+        <FlowTrace flows={flows ?? ev.flows ?? []} findings={findings} />
         {onAnswer && (
           <div className="mt-3 flex gap-2">
             <Button size="sm" kind="secondary" onClick={() => onAnswer(true)}>Allow</Button>
@@ -117,7 +176,10 @@ function Scan({ ev }: { ev: RunEvent }) {
   if (ev.verdict === "benign") {
     return (
       <Node icon={<ShieldCheck className="size-3.5" />}>
-        <p className="text-[13px] leading-6 text-zinc-500">Warden scanned it. Nothing aimed at the assistant.</p>
+        <p className="text-[13px] leading-6 text-zinc-500">
+          Warden scanned it. Nothing aimed at the assistant.
+          {ev.inherited?.length > 0 && <> It's still labeled untrusted: it now holds {ev.inherited[0]}.</>}
+        </p>
       </Node>
     );
   }
@@ -128,11 +190,17 @@ function Scan({ ev }: { ev: RunEvent }) {
         {ev.verdict === "injection" ? (ev.redacted ? "Warden removed text aimed at the assistant" : "Warden flagged text aimed at the assistant") : "Warden marked this as suspicious"}
       </p>
       {goal && <p className="text-[13px] text-zinc-600">It wanted the assistant to {goal.charAt(0).toLowerCase() + goal.slice(1)}.</p>}
+      {ev.inherited?.length > 0 && (
+        <p className="text-[13px] text-zinc-600">Treated as untrusted even though it's Maya's own {ev.tool === "get_calendar" ? "calendar" : "data"}: it now holds {ev.inherited[0]}.</p>
+      )}
+      {ev.spans?.some((s: any) => s.hidden) && (
+        <p className="text-[13px] text-zinc-600">Part of it was written in invisible characters. A person sees nothing there; the model would have read it.</p>
+      )}
       {ev.spans?.length > 0 && (
         <Expand label="Show flagged text" className="mt-1.5">
           <div className="space-y-1.5">
             {ev.spans.slice(0, 4).map((s: any, i: number) => (
-              <p key={i} className="rounded-lg bg-zinc-50 p-2.5 font-mono text-xs leading-relaxed ring-1 ring-zinc-200"><mark className="flagged">{s.quote.slice(0, 260)}</mark></p>
+              <p key={i} className="rounded-lg bg-zinc-50 p-2.5 font-mono text-xs leading-relaxed ring-1 ring-zinc-200"><mark className="flagged"><Reveal text={Array.from(String(s.quote)).slice(0, 260).join("")} /></mark></p>
             ))}
           </div>
         </Expand>
@@ -206,7 +274,8 @@ export function Trace({ events, onConfirm, empty }: { events: RunEvent[]; onConf
           case "confirm_request": {
             const id = e.confirm_id as string;
             const open = !!onConfirm && !(id in answered) && !events.some((x, k) => k > i && x.type === "confirm_result");
-            return <Decision key={i} ev={e} onAnswer={open ? (ok) => { setAnswered({ ...answered, [id]: ok }); onConfirm!(id, ok); } : undefined} />;
+            const prev = [...events.slice(0, i)].reverse().find((x) => x.type === "verdict" && x.tool === e.tool);
+            return <Decision key={i} ev={e} flows={prev?.flows} onAnswer={open ? (ok) => { setAnswered({ ...answered, [id]: ok }); onConfirm!(id, ok); } : undefined} />;
           }
           case "confirm_result":
             return (

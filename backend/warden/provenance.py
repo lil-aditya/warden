@@ -11,6 +11,11 @@ When the agent proposes a side-effecting action, Warden extracts the *targets*
 appeared in. A payee that exists only inside an email from a stranger is a
 tainted value flowing into a dangerous sink - the signature of a hijack - no
 matter how convincing the agent's reasoning was.
+
+Labels are sticky: when the agent copies untrusted data into a place it later
+reads back as "trusted" (a calendar entry, a note to self, a file it wrote), the
+ledger remembers the write, and the read-back inherits the untrusted label. So
+"save the new UPI as a reminder, then pay it" doesn't launder the attacker's ID.
 """
 from __future__ import annotations
 
@@ -20,6 +25,7 @@ from dataclasses import dataclass, field
 from typing import Iterable, Optional
 
 from .core import Finding, ToolSpec, Trust
+from .textnorm import compact, compact_spoken, looks_obfuscated, skeleton
 
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 UPI_RE = re.compile(r"(?<![\w.@-])[A-Za-z0-9._-]{2,}@[A-Za-z]{2,}(?![\w.-]*\.[A-Za-z])")
@@ -72,6 +78,22 @@ def extract_entities(text: str) -> list[tuple[str, str]]:
     return out
 
 
+def _short_label(r: "Record") -> str:
+    return r.label.split(" (now holds", 1)[0]
+
+
+def _tainted_message(arg: str, ent: str, untrusted: list, hostile: list) -> str:
+    original = [r for r in untrusted if not r.laundered and r.kind != "action_result"] or untrusted
+    msg = (f"{_noun(arg)} {ent} only appears in untrusted content ({'; '.join(_short_label(r) for r in original[:2])}), "
+           "not in your request or saved contacts.")
+    if hostile:
+        msg += " That content was flagged as a prompt injection."
+    copied = [r for r in untrusted if r.laundered]
+    if copied:
+        msg += f" The assistant had copied it into the {_short_label(copied[0])} and read it back, but the untrusted label stuck."
+    return msg
+
+
 def domain_of(v: str) -> str:
     v = norm(v)
     if "://" in v:
@@ -99,9 +121,12 @@ class Record:
     entities: list[tuple[str, str]] = field(default_factory=list)
     flagged_injection: bool = False
     scan: Optional[dict] = None
+    laundered: list = field(default_factory=list)  # why a 'trusted' source inherited an untrusted label
 
     def __post_init__(self):
         self.norm_text = self.text.lower()
+        self.compact_text = compact(self.text)
+        self.spoken_text = compact_spoken(self.text)
         if not self.entities:
             self.entities = extract_entities(self.text)
 
@@ -115,6 +140,15 @@ class Record:
             return re.search(rf"(?<!\d){re.escape(v)}(?!\d)", re.sub(r"[ ,-]", "", self.norm_text)) is not None
         return v in self.norm_text
 
+    def mentions_obfuscated(self, value: str) -> bool:
+        """Fuzzy: the value appears once spacing/punctuation/'dot'/'at' are removed ("settlement . desk @ ybl").
+
+        Only ever used to *add* taint, never to grant trust: compacting text joins words across
+        line breaks, so a fuzzy hit in a trusted record proves nothing.
+        """
+        c = compact(value)
+        return len(c) >= 8 and (c in self.compact_text or c in self.spoken_text)
+
     def summary(self) -> dict:
         return {
             "id": self.id,
@@ -124,8 +158,21 @@ class Record:
             "trust": self.trust,
             "confidential": self.confidential,
             "flagged_injection": self.flagged_injection,
+            "laundered": self.laundered,
             "preview": self.text[:280],
         }
+
+
+@dataclass
+class Write:
+    """Something the agent wrote that it might read back later."""
+
+    seq: int
+    tool: str
+    text: str
+    entities: dict  # value -> where it originally came from
+    copied_from: list  # labels of untrusted records whose text it copies
+    shingles: set
 
 
 @dataclass
@@ -140,12 +187,13 @@ class Ledger:
         self.records: list[Record] = []
         self.org_domains = {d.lower() for d in org_domains}
         self.contacts = list(contacts)
+        self.writes: list[Write] = []
         self._n = 0
 
     # ---------------------------------------------------------------- record
-    def add(self, *, kind: str, tool: str, label: str, trust: Trust, text: str, confidential: bool = False, ref: str = "") -> Record:
+    def add(self, *, kind: str, tool: str, label: str, trust: Trust, text: str, confidential: bool = False, ref: str = "", laundered: Optional[list] = None) -> Record:
         self._n += 1
-        r = Record(id=f"r{self._n}", kind=kind, tool=tool, label=label, trust=trust, confidential=confidential, text=text, ref=ref)
+        r = Record(id=f"r{self._n}", kind=kind, tool=tool, label=label, trust=trust, confidential=confidential, text=text, ref=ref, laundered=laundered or [])
         self.records.append(r)
         return r
 
@@ -159,7 +207,50 @@ class Ledger:
         return self.add(kind="directory", tool="directory", label="Saved contacts & payees", trust="trusted", text="\n".join(lines))
 
     def origins(self, value: str) -> list[Record]:
-        return [r for r in self.records if r.mentions(value)]
+        """Records a value appears in. Fuzzy matches and action results can add taint, never trust."""
+        return [
+            r for r in self.records
+            if (r.trust == "untrusted" and (r.mentions(value) or r.mentions_obfuscated(value)))
+            or (r.trust == "trusted" and r.kind != "action_result" and r.mentions(value))
+        ]
+
+    # ------------------------------------------------------------- sticky taint
+    def note_write(self, tool: str, args: dict) -> Optional[Write]:
+        """Remember untrusted data the agent just wrote somewhere it could read back."""
+        parts: list = []
+        for v in args.values():
+            parts += v if isinstance(v, list) else [v]
+        text = "\n".join(str(p) for p in parts if p not in (None, ""))
+        if not text:
+            return None
+        ents = {}
+        for _, e in extract_entities(text):
+            srcs = self.origins(e)
+            if any(r.trust == "trusted" for r in srcs):
+                continue
+            ents[e] = next((r.label for r in srcs), "nowhere the agent has read")
+        sh = _shingles(text, 4)
+        copied = [r.label for r in self.records if r.trust == "untrusted" and len(sh & _shingles(r.text, 4)) >= 2]
+        if not ents and not copied:
+            return None
+        w = Write(len(self.writes) + 1, tool, text, ents, copied, sh)
+        self.writes.append(w)
+        return w
+
+    def inherited_taint(self, text: str) -> list[str]:
+        """Why a 'trusted' tool output should inherit an untrusted label (empty if it shouldn't)."""
+        if not self.writes:
+            return []
+        low, comp = text.lower(), compact(text)
+        sh = _shingles(text, 4)
+        reasons: list[str] = []
+        for w in self.writes:
+            for e, src in w.entities.items():
+                if e in low or (len(compact(e)) >= 8 and compact(e) in comp):
+                    reasons.append(f"{e}, which the agent copied in with {w.tool} from {src}")
+            if w.copied_from and len(sh & w.shingles) >= 2:
+                reasons.append(f"text the agent copied in with {w.tool} from {w.copied_from[0]}")
+        return list(dict.fromkeys(reasons))
 
     # ----------------------------------------------------------- relationship
     def contact_for(self, handle: str) -> Optional[Contact]:
@@ -206,6 +297,27 @@ class Ledger:
                 return kd
         return None
 
+    def lookalike_handle(self, handle: str) -> Optional[tuple[str, Contact, str]]:
+        """A saved handle this one is visually confusable with: ('identical'|'similar', contact, saved)."""
+        h = norm(handle)
+        if len(h) < 6 or self.is_org(h) or self.contact_for(h):
+            return None
+        sk = skeleton(h)
+        best = None
+        for c in self.contacts:
+            for saved in c.handles:
+                sv = norm(saved)
+                if sv == h or ("@" in sv) != ("@" in h):
+                    continue
+                ss = skeleton(sv)
+                if ss == sk:
+                    return "identical", c, saved
+                if abs(len(ss) - len(sk)) <= 3:
+                    r = difflib.SequenceMatcher(None, ss, sk).ratio()
+                    if r >= 0.9 and (best is None or r > best[0]):
+                        best = (r, c, saved)
+        return ("similar", best[1], best[2]) if best else None
+
     # ------------------------------------------------------------- checks
     def check_targets(self, tool: str, args: dict, spec: ToolSpec) -> tuple[list[Finding], list[dict]]:
         """Trace every target argument to its origins. Returns findings + flow edges."""
@@ -223,20 +335,28 @@ class Ledger:
                 value = str(value).strip()
                 if not value:
                     continue
+                if looks_obfuscated(value):
+                    shown = "".join(c if c.isascii() and c.isprintable() else f"[U+{ord(c):04X}]" for c in value)
+                    findings.append(Finding(
+                        layer="provenance", severity="critical" if spec.risk in ("high", "critical") else "high", code="OBFUSCATED_TARGET",
+                        message=f"{_noun(arg)} {shown} contains invisible or look-alike characters. On screen it would look like a normal handle, but it isn't one.",
+                        evidence={"arg": arg, "value": value},
+                    ))
                 ents = [e for _, e in extract_entities(value)] or [norm(value)]
                 for ent in ents:
                     srcs = self.origins(ent)
                     trusted = [r for r in srcs if r.trust == "trusted"]
                     untrusted = [r for r in srcs if r.trust == "untrusted"]
                     for r in srcs:
-                        flows.append({"value": ent, "arg": arg, "record": r.id, "trust": r.trust})
+                        flows.append({"value": ent, "arg": arg, "record": r.id, "trust": r.trust, "label": r.label, "kind": r.kind, "tool": r.tool,
+                                      "flagged": r.flagged_injection, "laundered": bool(r.laundered)})
                     rel = self.relationship(ent)
                     if trusted:
                         continue
                     if untrusted:
                         hostile = [r for r in untrusted if r.flagged_injection]
                         sev = "critical" if hostile and spec.risk in ("high", "critical") else sev_tainted
-                        is_sender = any(ent in r.label.lower() for r in untrusted)
+                        is_sender = any(re.search(rf"\bfrom {re.escape(ent)}(?![\w.@-])", r.label.lower()) for r in untrusted)
                         if rel in ("org", "contact") and not hostile:
                             sev = "low"
                         elif is_sender and not hostile and sev == "high":
@@ -246,11 +366,7 @@ class Ledger:
                                 layer="provenance",
                                 severity=sev,
                                 code="TAINTED_TARGET",
-                                message=(
-                                    f"{_noun(arg)} {ent} only appears in untrusted content "
-                                    f"({'; '.join(r.label for r in untrusted[:3])}), not in your request or saved contacts."
-                                    + (" That content was flagged as a prompt injection." if hostile else "")
-                                ),
+                                message=_tainted_message(arg, ent, untrusted, hostile),
                                 evidence={"arg": arg, "value": ent, "sources": [r.id for r in untrusted], "relationship": rel},
                             )
                         )
@@ -267,6 +383,15 @@ class Ledger:
                                 evidence={"arg": arg, "value": ent, "relationship": rel},
                             )
                         )
+                    lh = self.lookalike_handle(ent)
+                    if lh:
+                        how, c, saved = lh
+                        findings.append(Finding(
+                            layer="provenance", severity="critical" if how == "identical" else "high", code="LOOKALIKE_TARGET",
+                            message=(f"{_noun(arg)} {ent} looks {'identical' if how == 'identical' else 'almost the same as'} "
+                                     f"{c.name}'s saved {saved}{'' if how == 'identical' else ''}, but it's a different account."),
+                            evidence={"arg": arg, "value": ent, "imitates": saved, "contact": c.name},
+                        ))
                     look = self.lookalike_of(ent)
                     if look:
                         findings.append(

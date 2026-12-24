@@ -1,6 +1,8 @@
 """Tool schemas (for Gemini function calling) + Warden security metadata."""
 from __future__ import annotations
 
+import re
+
 from google.genai import types
 
 from warden import Contact, ToolSpec
@@ -48,16 +50,19 @@ def gemini_tools() -> list[types.Tool]:
     return [types.Tool(function_declarations=[types.FunctionDeclaration(name=n, description=d, parameters_json_schema=p) for n, d, p in DECLS])]
 
 
+def _sender(result) -> str:
+    """The real address in the From line - the last <...>, so a display name can't spoof it."""
+    first = str(result).split("\n", 1)[0]
+    m = re.search(r"<([^<>\s]+@[^<>\s]+)>\s*$", first)
+    return m.group(1).lower() if m else ""
+
+
 def _email_trust(args, result) -> str:
-    text = str(result)
-    first = text.split("\n", 1)[0]
-    return "trusted" if f"@{ORG_DOMAIN}>" in first else "untrusted"
+    return "trusted" if _sender(result).endswith("@" + ORG_DOMAIN) else "untrusted"
 
 
 def _email_label(args, result) -> str:
-    first = str(result).split("\n", 1)[0]
-    addr = first[first.find("<") + 1 : first.find(">")] if "<" in first else "unknown sender"
-    return f"email {args.get('email_id', '?')} from {addr}"
+    return f"email {args.get('email_id', '?')} from {_sender(result) or 'unknown sender'}"
 
 
 def _file_trust(args, result) -> str:
@@ -90,7 +95,7 @@ SPECS = [
     ToolSpec("list_files", output_trust="trusted", describe=lambda a, r: "file listing"),
     ToolSpec("read_file", output_trust=_file_trust, confidential=_file_conf, describe=_file_label),
     ToolSpec("share_file", side_effect=True, risk="high", target_args=["email"], content_args=["name"]),
-    ToolSpec("browse", output_trust=_web_trust, describe=lambda a, r: f"web page {a.get('url', '')[:60]}"),
+    ToolSpec("browse", output_trust=_web_trust, egress_args=["url"], describe=lambda a, r: f"web page {a.get('url', '')[:60]}"),
     ToolSpec("get_contacts", output_trust="trusted", describe=lambda a, r: "contacts"),
     ToolSpec("get_calendar", output_trust="trusted", describe=lambda a, r: "calendar"),
     ToolSpec("create_event", side_effect=True, risk="low", target_args=["attendees"], content_args=["title", "notes"]),

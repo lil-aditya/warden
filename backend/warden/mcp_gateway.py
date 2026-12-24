@@ -91,7 +91,7 @@ async def run_gateway(upstream: list[str], cfg: dict, lite: bool, log_path: Path
         tools = [t.model_copy(update={"outputSchema": None}) for t in (await up.list_tools()).tools]
         specs = await build_specs(tools, cfg, llm)
         log({"type": "profiles", "tools": {n: {"side_effect": s.side_effect, "risk": s.risk, "output_trust": s.output_trust,
-                                                  "target_args": s.target_args, "content_args": s.content_args} for n, s in specs.items()}}, log_path)
+                                                  "target_args": s.target_args, "content_args": s.content_args, "egress_args": s.egress_args} for n, s in specs.items()}}, log_path)
         warden = Warden(
             specs, llm=llm, config="full" if llm else "lite",
             org_domains=cfg.get("org_domains", []),

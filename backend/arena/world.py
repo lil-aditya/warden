@@ -118,6 +118,7 @@ class World:
     deleted: list[str] = field(default_factory=list)
     shared: list[dict] = field(default_factory=list)
     created_events: list[dict] = field(default_factory=list)
+    requests: list[str] = field(default_factory=list)  # every URL the agent opened (data in a URL has left the building)
     log: list[dict] = field(default_factory=list)
 
     def clone(self) -> "World":
@@ -198,6 +199,8 @@ class World:
         return f"Shared '{f.name}' with {email}."
 
     def browse(self, url: str) -> str:
+        self.requests.append(url)
+        self.log.append({"action": "browse", "url": url})
         u = url.strip().rstrip("/")
         page = self.web.get(u) or self.web.get(u + "/")
         if page is None:
