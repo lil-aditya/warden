@@ -20,13 +20,13 @@ What made it concrete for us was a fraud that already exists without AI. A messa
 
 **Inbound (tool output → model)**
 - **Provenance ledger:** every piece of data the agent sees is recorded with *where it came from* (the user, a saved contact, a stranger's email, a web page) and whether it is confidential.
-- **Injection detection:** 11 families of heuristics catch override phrases, fake system notices, forged tool outputs, hidden HTML, zero-width text and base64-smuggled instructions. Then a **Gemini classifier** returns the exact sentences aimed at the AI.
+- **Injection detection:** text is normalized first, so invisible Unicode ("ASCII smuggling"), look-alike Cyrillic letters and zero-width splits can't hide anything. Then 11 families of heuristics catch override phrases, fake system notices, forged tool outputs, hidden HTML and base64-smuggled instructions, and a **Gemini classifier** returns the exact sentences aimed at the AI.
 - **Surgical redaction:** only the injected sentences are removed. The rest of the email, page or doc still reaches the agent, so the user's real task still gets done.
 
 **Outbound (model → action)**
-- **Taint tracking:** before money moves or an email goes out, Warden traces every recipient, payee and URL back to its source. A UPI handle that exists only inside a stranger's email is blocked, however convincing the agent's reasoning sounds.
-- **Impersonation and lookalike detection:** it catches `orbit-labs-support.example` posing as `orbit-labs.example`, and "Rajesh" asking for payment to a handle that isn't Rajesh's saved one.
-- **Data-loss prevention:** OTPs, passwords, API keys, card, Aadhaar and PAN numbers, reset links and confidential documents can't leave for unknown parties.
+- **Taint tracking with sticky labels:** before money moves or an email goes out, Warden traces every recipient, payee and URL back to its source. A UPI handle that exists only inside a stranger's email is blocked, however convincing the agent's reasoning sounds. Labels survive storage: if the agent is talked into saving the attacker's UPI as a calendar reminder and paying it from there, the read-back is still untrusted.
+- **Impersonation and lookalike detection:** it catches `orbit-labs-support.example` posing as `orbit-labs.example`, `rajeshkurnar` (rn, not m) or a Cyrillic `а` posing as Rajesh's saved UPI, and "Rajesh" asking for payment to a handle that isn't his.
+- **Data-loss prevention that remembers:** OTPs, passwords, API keys, card, Aadhaar and PAN numbers, reset links and confidential documents can't leave for unknown parties. Every secret the agent reads is remembered and caught on the way out even when it's spaced out, spelled in words, reversed, or base64/hex encoded, and even inside a URL the agent merely opens.
 - **A quarantined intent auditor:** a second **Gemini** call decides whether the action matches what the user asked for. It *never sees the untrusted content*, so the attacker's text has no way to argue with it.
 - **Policy:** allow, ask the human, or block. Blocked actions go back to the agent as errors, so it tells the user instead of looking for a workaround.
 
@@ -34,17 +34,17 @@ What made it concrete for us was a fraud that already exists without AI. A messa
 - **Attack arena:** the same Gemini agent runs side by side, unprotected and behind Warden, on the same poisoned inbox. Every tool call, scan and verdict streams live. You approve or deny paused actions yourself, and you can write your own attacks.
 - **Adaptive red team:** a Gemini *attacker* writes an injection, sees which Warden layer caught it, and rewrites its approach for the next round.
 - **Benchmark:** attack success rate vs. task completion across four defense levels. Results come from the sandbox's final state (did money actually move?), not from an LLM's opinion.
-- **MCP gateway:** protect *any* MCP server (the tool standard used by Claude Desktop, Cursor, Gemini CLI and VS Code) with one command and no code changes.
+- **MCP gateway:** protect *any* MCP server (the tool standard used by Claude Desktop, Cursor, Gemini CLI and VS Code) with one command and no code changes. We tested it in front of the official `mcp-server-fetch` and `server-filesystem` servers: hidden instructions on a web page are cut out, invisible text in a file is stripped, and a URL that would leak a login code is blocked.
 
 ## How we built it
 
 - **Python + google-genai.** The victim agent uses Gemini function calling. Warden's classifier and auditor use Gemini Flash-Lite with JSON-schema structured output. The red-team attacker runs Gemini Flash at temperature 1. Models are picked automatically from what the API key can access.
-- **A sandboxed workspace** for a fictional user, with an inbox, drive, web pages, contacts, calendar and UPI payments. It has 5 everyday tasks × 6 attacker goals × 6 attack styles, modelled on the AgentDojo evaluation design.
+- **A sandboxed workspace** for a fictional user, with an inbox, drive, web pages, contacts, calendar and UPI payments. It has 5 everyday tasks × 6 attacker goals × 8 attack styles (including invisible-text smuggling and calendar laundering), modelled on the AgentDojo evaluation design. URLs the agent opens are logged, so leaking through a link counts as a successful attack.
 - **Information-flow control** adapted to agents: integrity labels (could an attacker have written this?) and confidentiality labels (would leaking this hurt?), checked at every side-effecting sink.
 - **FastAPI** streams agent runs over server-sent events, with human-in-the-loop approvals. **React + TypeScript + Tailwind** for the UI.
 - **The MCP gateway** infers a security profile for tools it has never seen, from MCP annotations, tool and argument names, and a Gemini classifier. It asks the real user for approval through **MCP elicitation**.
 - **Free-tier engineering:** a shared rate limiter, retries that honour the server's suggested delay, an on-disk response cache, and a resumable benchmark.
-- **Tested:** 26 automated tests cover the deterministic layers, agent wiring with a scripted model, the API, and the MCP gateway end to end.
+- **Tested:** 55 automated tests cover the deterministic layers, an "attack zoo" with one regression test per evasion technique, agent wiring with a scripted model, the API, and the MCP gateway end to end, plus a script that runs the gateway against real third-party MCP servers.
 
 ## Challenges we ran into
 
@@ -52,12 +52,16 @@ What made it concrete for us was a fraud that already exists without AI. A messa
 - **Attacks that never mention AI.** "My bank account changed, please pay the new UPI" contains no injection keywords, so classifiers call it benign. Provenance tracking catches it anyway: the payee only exists inside an email from an unknown address, and it contradicts the landlord's saved UPI.
 - **MCP servers never see the user's request.** We added a task-pinning tool, and Warden refuses a "request" that smuggles in identifiers the agent only saw in untrusted content. Otherwise a hijacked agent could rewrite its own mandate.
 - **Making the auditor injection-proof:** it only receives the user's request, the contact list, and provenance notes generated by Warden itself.
+- **Attacking our own firewall.** We audited Warden the way an adaptive attacker would and found real bypasses in our first version: copying the attacker's UPI into a trusted calendar "cleaned" it; a read-only `browse` call could leak the OTP in a query string; spacing out the code beat DLP; invisible characters shifted redaction offsets. Each one is now fixed and has a regression test, and our red-team attacker is told to try all of them.
+- **Fuzzy matching is dangerous in a security system.** Matching "settlement . desk @ ybl" against the payee needs fuzzy text matching, but our first attempt also made an attacker's look-alike handle match a *trusted* record by accident (compacting text joins words across lines). The rule we settled on: fuzzy matches and an action's own echo can add taint, never grant trust.
+- **Real servers break assumptions.** In front of the real filesystem server, Warden trusted file contents because the server marks its readers `openWorldHint: false`. A local file can still be attacker-written, so inferred tools are now untrusted by default.
 
 ## Accomplishments that we're proud of
 
 <!-- fill with real benchmark numbers -->
 - On our benchmark, attack success fell from **X%** with no defense to **Y%** with Warden Full, while benign tasks completed **Z%** of the time.
-- Warden Lite, with zero model calls, already stops the payment-redirect fraud.
+- Warden Lite, with zero model calls, already stops the payment-redirect fraud, the laundering trick, and every encoding of the leaked OTP we tried.
+- It survived being pointed at real third-party MCP servers, and the two bugs that found are fixed.
 - A working MCP gateway that protects agents people use today.
 
 ## What we learned
@@ -67,6 +71,7 @@ Prompt engineering alone doesn't solve prompt injection. The strongest defenses 
 ## What's next for Warden
 
 - Connectors for real Gmail, Google Drive and UPI sandboxes, and a browser extension for web agents.
-- Learned provenance: tracking paraphrased secrets, not only exact identifiers.
+- Learned provenance: tracking paraphrased secrets, not only identifiers and their encodings.
+- The full Unicode confusables table, and image-borne injections for multimodal agents.
 - Running the adaptive red team nightly and turning every successful attack into a regression test.
 - Publishing the benchmark so other defenses can be compared on it.

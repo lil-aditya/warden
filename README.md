@@ -53,7 +53,7 @@ user request ──► Gemini agent ──► ┌──────────�
 | **Quarantined intent auditor** | Actions the user never asked for | A second **Gemini** call judges the action against the user's request. It *never sees the untrusted content*, so the injection has no way to argue with it (the "dual LLM" pattern) |
 | **Policy** | Final decision | Findings are combined into **allow**, **ask the user** or **block**. A blocked action goes back to the agent as a tool error, so it tells the user instead of looking for a workaround |
 
-**Warden Lite** runs only the deterministic layers: zero model calls, sub-millisecond, and it already stops the payment fraud above.
+**Warden Lite** runs only the deterministic layers: zero model calls, about a millisecond per check, and it already stops the payment fraud above.
 
 ## The attack zoo: what it stops, and how we know
 

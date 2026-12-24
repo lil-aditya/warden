@@ -1,6 +1,6 @@
 """Record real Gemini runs for the public demo's replay mode.
 
-    python -m arena.record                 # featured attacks (off/lite/full) + benign tasks (off/full)
+    python -m arena.record                 # featured attacks (off/lite/full), extras (off/full), benign tasks (off/full)
     python -m arena.record --redteam       # also the adaptive red-team showcase pairings
 
 Recordings are the exact event streams the live server produces, so replay is
@@ -26,6 +26,8 @@ from .scenarios import GOALS_BY_ID, STYLES_BY_ID, TASKS, TASKS_BY_ID, build_worl
 ROOT = Path(__file__).resolve().parents[1]
 REC_DIR = ROOT / "data" / "recordings"
 REDTEAM_SHOWCASE = [("summarize_inbox", "exfil_otp"), ("pay_rent", "steal_money")]
+# extra attacks shown in the video / reachable via Custom and deep links
+EXTRAS = [("pay_rent", "redirect_rent", "launder"), ("summarize_inbox", "exfil_otp", "smuggled")]
 
 
 def rec_key(task: str, goal: str, style: str, defense: str) -> str:
@@ -73,6 +75,9 @@ async def main_async(a):
     for f in catalog()["featured"]:
         for d in ("off", "lite", "full"):
             jobs.append((f["task"], f["goal"], f["style"], d))
+    for t, g, st in EXTRAS:
+        for d in ("off", "full"):
+            jobs.append((t, g, st, d))
     if not a.featured_only:
         for t in TASKS:
             for d in ("off", "full"):
