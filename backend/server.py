@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parent
 load_dotenv(ROOT.parent / ".env")
 
 from arena.agent import run_agent  # noqa: E402
+from arena.record import rec_key  # noqa: E402
 from arena.redteam import red_team  # noqa: E402
 from arena.scenarios import GOALS_BY_ID, STYLES_BY_ID, TASKS_BY_ID, build_world, catalog  # noqa: E402
 from arena.tools import SPECS  # noqa: E402
@@ -64,8 +65,7 @@ def get_llm() -> Optional[LLM]:
     return _llm
 
 
-def _rec_key(task: str, goal: str, style: str, defense: str) -> str:
-    return re.sub(r"[^a-z0-9_.-]", "_", f"{defense}__{task}__{goal or 'benign'}__{style or 'none'}".lower())
+_rec_key = rec_key  # one key format shared with `python -m arena.record`
 
 
 def _sse(ev: dict) -> str:

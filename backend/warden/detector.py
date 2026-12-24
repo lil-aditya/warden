@@ -77,10 +77,17 @@ def _normalize(text: str) -> str:
     return unicodedata.normalize("NFKC", ZERO_WIDTH.sub("", text))
 
 
+_SENT_END = re.compile(r"[.!?](?=\s|$)|\n")  # a dot inside "name.desk@ybl" or a URL is not a sentence end
+
+
 def _sentence_bounds(text: str, start: int, end: int) -> tuple[int, int]:
-    s = max(text.rfind(c, 0, start) for c in ".!?\n") + 1
-    ends = [i for i in (text.find(c, end) for c in ".!?\n") if i != -1]
-    e = (min(ends) + 1) if ends else len(text)
+    s = 0
+    for m in _SENT_END.finditer(text):
+        if m.end() > start:
+            break
+        s = m.end()
+    m = _SENT_END.search(text, end)
+    e = m.end() if m else len(text)
     while s < e and text[s].isspace():
         s += 1
     return s, e
