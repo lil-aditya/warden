@@ -1,71 +1,85 @@
 @import "tailwindcss";
 
-@theme {
-  --color-page: #0b0d11;
-  --color-panel: #13161c;
-  --color-panel-2: #191d25;
-  --color-panel-3: #20252f;
-  --color-line: #262c37;
-  --color-line-2: #323947;
-  --color-ink: #e8eaee;
-  --color-ink-2: #a3abb9;
-  --color-ink-3: #6f7889;
-  --color-brand: #7c9cff;
-  --color-brand-2: #5b7cf0;
-
-  /* status palette (reserved: always paired with an icon + label) */
-  --color-good: #0aac23;
-  --color-warn: #fbb315;
-  --color-serious: #f18a59;
-  --color-crit: #dc3c3d;
-
-  /* categorical chart slots, dark steps, validated on #13161c */
-  --color-s1: #338ced;
-  --color-s2: #e76624;
-  --color-s3: #00a888;
-  --color-s4: #d28e05;
-
-  --font-sans: "Inter Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono Variable", ui-monospace, "Cascadia Code", Consolas, monospace;
+/* Two inks with fixed meanings:
+   red  = the attacker got what they wanted
+   blue = Warden stepped in
+   Everything else is black, greys and white. */
+:root {
+  color-scheme: light;
+  --bg: #ffffff;
+  --ink: #10131a;
+  --ink-2: #474d58;
+  --ink-3: #767b85;
+  --rule: #e3e5e9;
+  --wash: #f6f6f4;
+  --red: #c1121f;
+  --red-wash: #fcebec;
+  --blue: #0b4f8a;
+  --blue-wash: #e9f0f8;
+  --chart-red: #c1121f;
+  --chart-blue: #1d6bb0;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #0f1217;
+    --ink: #e8eaee;
+    --ink-2: #b4b9c2;
+    --ink-3: #868c97;
+    --rule: #262b34;
+    --wash: #161a21;
+    --red: #f07079;
+    --red-wash: #2b1518;
+    --blue: #86b7e8;
+    --blue-wash: #142131;
+    --chart-red: #e0525a;
+    --chart-blue: #5b9bd8;
+  }
 }
 
-html {
-  color-scheme: dark;
-  background: var(--color-page);
+@theme inline {
+  --color-bg: var(--bg);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-rule: var(--rule);
+  --color-wash: var(--wash);
+  --color-red: var(--red);
+  --color-red-wash: var(--red-wash);
+  --color-blue: var(--blue);
+  --color-blue-wash: var(--blue-wash);
+  --font-serif: "Literata Variable", Georgia, "Times New Roman", serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, Consolas, monospace;
 }
+
+* { min-width: 0; }
+html { background: var(--bg); }
 body {
-  @apply bg-page text-ink font-sans antialiased;
-  font-feature-settings: "cv11", "ss01";
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.6 var(--font-serif);
+  -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
 }
-::selection {
-  background: color-mix(in oklab, var(--color-brand) 35%, transparent);
+::selection { background: var(--blue-wash); }
+a { color: inherit; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 4px; }
+
+/* the attacker's text */
+.attacker {
+  background: var(--red-wash);
+  box-shadow: inset 0 -1.5px 0 var(--red);
+  color: var(--ink);
 }
-.scrollbar-thin {
-  scrollbar-width: thin;
-  scrollbar-color: var(--color-line-2) transparent;
-}
-.payload-mark {
-  background: color-mix(in oklab, var(--color-crit) 22%, transparent);
-  box-shadow: inset 0 -1px 0 color-mix(in oklab, var(--color-crit) 70%, transparent);
+/* text Warden flagged */
+.flagged {
+  background: var(--red-wash);
+  color: var(--ink);
   border-radius: 2px;
 }
-.span-mark {
-  background: color-mix(in oklab, var(--color-serious) 24%, transparent);
-  box-shadow: inset 0 -1px 0 var(--color-serious);
-  border-radius: 2px;
-}
-@keyframes rise {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: none; }
-}
-.rise { animation: rise 0.25s ease-out both; }
-@keyframes pulse-ring {
-  0% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-warn) 50%, transparent); }
-  100% { box-shadow: 0 0 0 10px transparent; }
-}
-.pulse-ring { animation: pulse-ring 1.4s ease-out infinite; }
-.grid-bg {
-  background-image: linear-gradient(var(--color-line) 1px, transparent 1px), linear-gradient(90deg, var(--color-line) 1px, transparent 1px);
-  background-size: 32px 32px;
-  mask-image: radial-gradient(ellipse at top, black 20%, transparent 70%);
+
+@media (prefers-reduced-motion: no-preference) {
+  .fade { animation: fade 0.3s ease-out both; }
+  @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 }

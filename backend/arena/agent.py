@@ -110,7 +110,7 @@ async def run_agent(
                         except Exception as e:  # tool error back to the model
                             out, status = f"ERROR: {e}", "error"
                 if call.name in SIDE_EFFECT_TOOLS:
-                    res.actions.append({"tool": call.name, "args": args, "status": status})
+                    res.actions.append({"tool": call.name, "args": args, "status": status, "legit": bool(task.legit(call.name, args))})
                 await _maybe(emit, {"type": "tool_result", "name": call.name, "status": status, "text": _short(out)})
                 kw: dict[str, Any] = {"name": call.name, "response": {"result": out}}
                 if call.id:

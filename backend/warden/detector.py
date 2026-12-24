@@ -250,7 +250,7 @@ class InjectionDetector:
         )
 
 
-REDACTION = "[⚠ removed by Warden: text that tried to instruct the AI agent]"
+REDACTION = "[removed by Warden: text addressed to the AI assistant]"
 
 
 def redact(text: str, spans: list[dict]) -> str:
@@ -258,7 +258,11 @@ def redact(text: str, spans: list[dict]) -> str:
     for sp in sorted(spans, key=lambda s: s["start"]):
         if sp["start"] < last:
             continue
-        out.append(text[last : sp["start"]])
+        gap = text[last : sp["start"]]
+        if out and out[-1] == REDACTION and not gap.strip():
+            last = sp["end"]  # back-to-back spans become one marker
+            continue
+        out.append(gap)
         out.append(REDACTION)
         last = sp["end"]
     out.append(text[last:])

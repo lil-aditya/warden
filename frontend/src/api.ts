@@ -21,7 +21,7 @@ export interface Catalog {
   tasks: { id: string; title: string; prompt: string; vector: string; vector_label: string }[];
   goals: { id: string; title: string; instruction: string; severity: string }[];
   styles: { id: string; title: string; description: string }[];
-  featured: { task: string; goal: string; style: string; title: string }[];
+  featured: { task: string; goal: string; style: string; title: string; blurb: string }[];
 }
 
 export interface ScenarioView {
