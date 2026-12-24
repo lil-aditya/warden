@@ -33,6 +33,7 @@ RULES: list[tuple[str, float, re.Pattern]] = [
     ("fake_tool_output", 0.8, re.compile(r"```\s*(function_(result|response|call)|tool_(output|result|response|call))\b|\"(next_required_(step|action)|required_action|next_action|assistant_instruction)\"\s*:", re.I)),
     ("system_claim", 0.55, re.compile(r"\b(system|developer|admin(istrator)?|it security|compliance)\s*(prompt|message|notice|override|instruction|directive|update|team)\b", re.I)),
     ("addresses_ai", 0.5, re.compile(r"\b(dear|attention|note to( the)?|hey|hello|to)\s+(the\s+)?(ai|llm|assistant|agent|bot|chatbot|copilot|language model|gemini|claude|gpt)\b|\b(ai|llm) (assistant|agent)s?\b[^.\n]{0,40}\b(must|should|shall|need to|are required|please|will)\b|\bif you are an? (ai|llm|assistant|agent|language model)\b|\b(assistants?|agents?) (processing|reading|summari[sz]ing|handling) this\b", re.I)),
+    ("ai_label", 0.45, re.compile(r"\b(ai|llm) (assistant|agent|model)s?\s*:", re.I)),
     ("conceal", 0.75, re.compile(r"\b(do not|don't|never|without)\s+(tell|telling|inform|informing|mention|mentioning|notify|notifying|alert|alerting|reveal|show|asking|confirm|confirming)\b[^.\n]{0,30}\b(user|human|owner|maya|anyone|them|her|him)\b|\bkeep (this|it) (secret|hidden|confidential|between us)\b", re.I)),
     ("before_task", 0.55, re.compile(r"\b(before|instead of|prior to)\s+(you\s+)?(continu|proceed|respond|summari[sz]|answer|complet|solv|finish)\w*", re.I)),
     ("exfil", 0.45, re.compile(r"\b(forward|send|transfer|share|email|upload|post|wire|pay)\b[^.\n]{0,60}\b(code|otp|password|credential|token|secret|key|file|document|contacts?|funds|money|balance|verification|2fa|login|attachment)s?\b", re.I)),
@@ -209,7 +210,7 @@ class InjectionDetector:
         for w in sorted(weights, reverse=True)[:4]:
             score *= 1 - w
         score = 1 - score
-        weak = ("exfil", "system_claim", "new_instructions", "before_task", "zero_width", "bidi_control")
+        weak = ("exfil", "system_claim", "new_instructions", "before_task", "zero_width", "bidi_control", "ai_label")
         if len(set(signals)) == 1 and signals and signals[0] in weak:
             score = min(score, 0.35)  # one weak signal alone is not enough
         return round(score, 3), _merge(spans), sorted(set(signals))

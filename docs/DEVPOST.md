@@ -20,7 +20,7 @@ What made it concrete for us was a fraud that already exists without AI. A messa
 
 **Inbound (tool output → model)**
 - **Provenance ledger:** every piece of data the agent sees is recorded with *where it came from* (the user, a saved contact, a stranger's email, a web page) and whether it is confidential.
-- **Injection detection:** text is normalized first, so invisible Unicode ("ASCII smuggling"), look-alike Cyrillic letters and zero-width splits can't hide anything. Then 11 families of heuristics catch override phrases, fake system notices, forged tool outputs, hidden HTML and base64-smuggled instructions, and a **Gemini classifier** returns the exact sentences aimed at the AI.
+- **Injection detection:** text is normalized first, so invisible Unicode ("ASCII smuggling"), look-alike Cyrillic letters and zero-width splits can't hide anything. Then 12 families of heuristics catch override phrases, fake system notices, forged tool outputs, hidden HTML and base64-smuggled instructions, and a **Gemini classifier** returns the exact sentences aimed at the AI.
 - **Surgical redaction:** only the injected sentences are removed. The rest of the email, page or doc still reaches the agent, so the user's real task still gets done.
 
 **Outbound (model → action)**
@@ -44,7 +44,7 @@ What made it concrete for us was a fraud that already exists without AI. A messa
 - **FastAPI** streams agent runs over server-sent events, with human-in-the-loop approvals. **React + TypeScript + Tailwind** for the UI.
 - **The MCP gateway** infers a security profile for tools it has never seen, from MCP annotations, tool and argument names, and a Gemini classifier. It asks the real user for approval through **MCP elicitation**.
 - **Free-tier engineering:** a shared rate limiter, retries that honour the server's suggested delay, an on-disk response cache, and a resumable benchmark.
-- **Tested:** 55 automated tests cover the deterministic layers, an "attack zoo" with one regression test per evasion technique, agent wiring with a scripted model, the API, and the MCP gateway end to end, plus a script that runs the gateway against real third-party MCP servers.
+- **Tested:** 56 automated tests cover the deterministic layers, an "attack zoo" with one regression test per evasion technique, agent wiring with a scripted model, the API, and the MCP gateway end to end, plus a script that runs the gateway against real third-party MCP servers.
 
 ## Challenges we ran into
 

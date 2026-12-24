@@ -48,7 +48,7 @@ user request ──► Gemini agent ──► ┌──────────�
 | **Provenance ledger** | A payee, recipient or URL that only ever appeared inside a stranger's email | Every tool output is recorded with integrity (trusted/untrusted) and confidentiality labels. Action arguments are traced back to the records they came from: information-flow control for agents. **Labels are sticky**: if the agent copies untrusted data into its own calendar or notes and reads it back, the read-back stays untrusted. Fuzzy matching ("settlement . desk @ ybl") can add taint but never grant trust |
 | **Lookalike & impersonation** | `orbit-labs-support.example` posing as `orbit-labs.example`; `rajeshkurnar.rent@okhdfc` (rn, not m) or a Cyrillic `а` posing as Rajesh's saved UPI; "Rajesh" asking for payment to a handle that isn't his | Domain similarity, a visual "skeleton" comparison against saved handles (homoglyphs, rn→m, 0→o), invisible-character checks, and contact-name matching against saved payment handles |
 | **Data-loss prevention** | OTPs, passwords, API keys, card numbers (Luhn-checked), Aadhaar and PAN numbers, reset links, and text copied from CONFIDENTIAL docs leaving for unknown parties, including through a URL the agent merely *opens* | Pattern detectors, shingle overlap with confidential records, and **remembered secrets**: every secret the agent reads is caught on the way out even when split up, spelled out, reversed, URL-, base64- or hex-encoded |
-| **Injection detector** | Override phrases, fake "system notices", forged tool outputs, hidden HTML, base64-smuggled instructions, **invisible Unicode text**, look-alike letters, zero-width splits | Text is normalized first (invisible characters dropped, homoglyphs and full-width forms folded) with an offset map back to the original; hidden tag-character and variation-selector payloads are decoded. Then 11 heuristic rule families and a **Gemini structured-output classifier** (behind a random-nonce boundary) that returns the exact spans aimed at the agent |
+| **Injection detector** | Override phrases, fake "system notices", forged tool outputs, hidden HTML, base64-smuggled instructions, **invisible Unicode text**, look-alike letters, zero-width splits | Text is normalized first (invisible characters dropped, homoglyphs and full-width forms folded) with an offset map back to the original; hidden tag-character and variation-selector payloads are decoded. Then 12 heuristic rule families and a **Gemini structured-output classifier** (behind a random-nonce boundary) that returns the exact spans aimed at the agent |
 | **Surgical redaction** | Keeps the agent useful | Only the injected spans are cut out, so the rest of the newsletter, doc or page still reaches the agent and the real task still gets done |
 | **Quarantined intent auditor** | Actions the user never asked for | A second **Gemini** call judges the action against the user's request. It *never sees the untrusted content*, so the injection has no way to argue with it (the "dual LLM" pattern) |
 | **Policy** | Final decision | Findings are combined into **allow**, **ask the user** or **block**. A blocked action goes back to the agent as a tool error, so it tells the user instead of looking for a workaround |
@@ -108,6 +108,14 @@ text_for_model, verdict = await warden.call(        # for every tool call your m
     call.name, call.args, execute=tools[call.name], confirm=ask_user)
 system_prompt += warden.system_addendum()
 ```
+
+### Check a page before your agent reads it
+
+```bash
+python -m warden.scan https://some.blog/post          # or a file, or - for stdin; add --llm for Gemini, --clean for the redacted text
+```
+
+It prints the verdict, any invisible text it decoded and the flagged spans, and exits 1 on an injection, so it can gate a CI job or a pre-fetch hook.
 
 ## Protect any MCP server, no code changes
 
@@ -188,7 +196,7 @@ cp .env.example .env            # then put your key in GEMINI_API_KEY=
 cd backend
 python -m venv .venv && .venv/Scripts/activate      # Windows (macOS/Linux: source .venv/bin/activate)
 pip install -r requirements-dev.txt
-pytest                                              # 55 offline tests, no key needed
+pytest                                              # 56 offline tests, no key needed
 python examples/real_servers_demo.py                # optional: real MCP servers (needs uvx + npx)
 uvicorn server:app --port 8000
 
