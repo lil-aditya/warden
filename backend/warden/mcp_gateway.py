@@ -33,10 +33,12 @@ from mcp.client.stdio import stdio_client
 from mcp.server.lowlevel import Server
 import mcp.server.stdio
 
-from .guard import Warden
+from .audit import AuditLog
+from .guard import PaymentPolicy, Warden
 from .infer import apply_override, classify_spec, heuristic_spec
 from .llm import LLM
 from .provenance import Contact
+from .store import Store
 
 PIN_TOOL = types.Tool(
     name="warden_begin_task",
@@ -51,12 +53,18 @@ PIN_TOOL = types.Tool(
 APPROVAL_SCHEMA = {"type": "object", "properties": {"approve": {"type": "boolean", "title": "Approve this action?"}}, "required": ["approve"]}
 
 
+_AUDIT: dict[str, AuditLog] = {}
+
+
 def log(ev: dict, path: Path | None):
     line = json.dumps({"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), **ev}, ensure_ascii=False, default=str)
     print(line[:2000], file=sys.stderr, flush=True)
     if path:
-        with path.open("a", encoding="utf-8") as f:
-            f.write(line + "\n")
+        # a tamper-evident hash chain: `python -m warden.audit verify <file>` checks it
+        key = str(path)
+        if key not in _AUDIT:
+            _AUDIT[key] = AuditLog(path, key=os.environ.get("WARDEN_AUDIT_KEY"))
+        _AUDIT[key].record(ev)
 
 
 def _text_of(result: types.CallToolResult) -> str:
@@ -98,6 +106,10 @@ async def run_gateway(upstream: list[str], cfg: dict, lite: bool, log_path: Path
             org_domains=cfg.get("org_domains", []),
             contacts=[Contact(c["name"], c["handles"], c.get("relation", "")) for c in cfg.get("contacts", [])],
             on_event=lambda ev: log(ev, log_path),
+            # sticky labels and payment history survive restarts, so a poisoned memory from
+            # yesterday's session is still untrusted today
+            store=Store(cfg["state"]) if cfg.get("state") else Store(),
+            payment_policy=PaymentPolicy.from_dict(cfg.get("payments")),
         )
         confirm_default = cfg.get("when_no_human", "block")
         server = Server("warden-gateway")
@@ -158,7 +170,8 @@ def main():
     ap = argparse.ArgumentParser(prog="python -m warden.mcp_gateway")
     ap.add_argument("--config", help="JSON: contacts, org_domains, per-tool overrides, when_no_human")
     ap.add_argument("--lite", action="store_true", help="deterministic layers only (no Gemini calls)")
-    ap.add_argument("--log", help="append audit events (JSON lines) to this file")
+    ap.add_argument("--log", help="tamper-evident audit log (hash-chained JSON lines; HMAC if WARDEN_AUDIT_KEY is set)")
+    ap.add_argument("--state", help="file that keeps sticky labels and payment history across sessions")
     args = ap.parse_args(argv[:i])
     upstream = argv[i + 1 :]
     if not upstream:
@@ -170,6 +183,8 @@ def main():
     except ImportError:
         pass
     cfg = json.loads(Path(args.config).read_text("utf-8")) if args.config else {}
+    if args.state:
+        cfg["state"] = args.state
     asyncio.run(run_gateway(upstream, cfg, args.lite, Path(args.log) if args.log else None))
 
 

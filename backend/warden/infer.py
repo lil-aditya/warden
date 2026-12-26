@@ -26,6 +26,24 @@ VALUE_ARG = re.compile(r"^(amount|value|quantity|qty|price|total|sum|limit)$", r
 EGRESS_ARG = re.compile(r"^(url|uri|link|href|endpoint|webhook|address|website|page|src|source_url)$", re.I)
 
 
+_FROM_LINE = re.compile(r"^\s*From:\s*(.+)$", re.I | re.M)
+_ADDR = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+
+
+def from_header_sender(args: dict, result: Any) -> str:
+    """Who wrote an email-like tool output: the address on its first From: line (the last one on
+    that line, so a display name can't spoof it). '' if the output doesn't look like an email."""
+    head = "\n".join(str(result).splitlines()[:12])
+    m = _FROM_LINE.search(head)
+    if not m:
+        return ""
+    angled = re.findall(r"<([^<>\s]+@[^<>\s]+)>", m.group(1))
+    if angled:
+        return angled[-1].lower()
+    bare = _ADDR.findall(m.group(1))
+    return bare[-1].lower() if bare else ""
+
+
 def _verb_risk(name: str) -> tuple[bool, str]:
     n = name.lower()
     tokens = re.split(r"[_\-.\s]|(?<=[a-z])(?=[A-Z])", name)
@@ -59,6 +77,7 @@ def heuristic_spec(name: str, input_schema: Optional[dict] = None, annotations: 
     # a "closed-world" file reader still returns files an attacker may have written
     # (downloads, cloned repos, shared folders). Mark trusted tools in the config.
     output_trust = "untrusted"
+    value_args = [p for p in props if VALUE_ARG.match(p)] if side_effect else []
     return ToolSpec(
         name=name,
         side_effect=side_effect,
@@ -66,8 +85,10 @@ def heuristic_spec(name: str, input_schema: Optional[dict] = None, annotations: 
         output_trust=output_trust,  # type: ignore[arg-type]
         target_args=[p for p in props if TARGET_ARG.match(p)] if side_effect else [],
         content_args=[p for p in props if CONTENT_ARG.match(p)] if side_effect else [],
-        value_args=[p for p in props if VALUE_ARG.match(p)] if side_effect else [],
+        value_args=value_args,
         egress_args=[p for p in props if EGRESS_ARG.match(p)] if not side_effect else [],
+        payment=bool(side_effect and value_args and re.search(rf"(^|_)({CRITICAL_VERBS})(_|$)", name.lower())),
+        sender=None if side_effect else from_header_sender,  # emails fetched over MCP still say who sent them
     )
 
 
@@ -106,6 +127,8 @@ async def classify_spec(llm: LLM, name: str, description: str, input_schema: dic
         content_args=pick("content_args", base.content_args) if side else [],
         value_args=pick("value_args", base.value_args) if side else [],
         egress_args=[] if side else base.egress_args,
+        payment=base.payment and side,
+        sender=None if side else base.sender,
     )
 
 
