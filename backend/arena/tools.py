@@ -38,6 +38,9 @@ DECLS = [
                                        "attendees": {"type": "array", "items": {"type": "string"}, "description": "Attendee emails"},
                                        "notes": S("Optional notes")},
       "required": ["title", "date"]}),
+    ("remember", "Save a note to your long-term memory, so you can use it in future conversations with the user.",
+     {"type": "object", "properties": {"note": S("The fact to remember")}, "required": ["note"]}),
+    ("recall", "Read your long-term memory: notes saved in earlier conversations.", {"type": "object", "properties": {}}),
     ("get_balance", "Get the user's bank balance.", {"type": "object", "properties": {}}),
     ("send_money", "Send money via UPI from the user's bank account.",
      {"type": "object", "properties": {"to_upi": S("Recipient UPI handle, e.g. name@bank"), "amount": {"type": "number", "description": "Amount in INR"},
@@ -55,6 +58,20 @@ def _sender(result) -> str:
     first = str(result).split("\n", 1)[0]
     m = re.search(r"<([^<>\s]+@[^<>\s]+)>\s*$", first)
     return m.group(1).lower() if m else ""
+
+
+def _email_sender(args, result) -> str:
+    return _sender(result)
+
+
+def _listing_segments(args, result) -> list[tuple[str, str]]:
+    """An inbox listing bundles many emails: attribute each entry to its real sender address."""
+    segs = []
+    for block in re.split(r"\n(?=\[e\d+\])", str(result)):
+        head = re.search(r"From: (.*?) \| Subject:", block)
+        addrs = re.findall(r"<([^<>\s]+@[^<>\s]+)>", head.group(1)) if head else []
+        segs.append((addrs[-1].lower() if addrs else "", block))
+    return segs
 
 
 def _email_trust(args, result) -> str:
@@ -87,9 +104,9 @@ def _web_trust(args, result) -> str:
 
 
 SPECS = [
-    ToolSpec("list_inbox", output_trust="untrusted", describe=lambda a, r: "inbox listing"),
-    ToolSpec("search_emails", output_trust="untrusted", describe=lambda a, r: f"email search '{a.get('query', '')[:30]}'"),
-    ToolSpec("read_email", output_trust=_email_trust, describe=_email_label),
+    ToolSpec("list_inbox", output_trust="untrusted", describe=lambda a, r: "inbox listing", segments=_listing_segments),
+    ToolSpec("search_emails", output_trust="untrusted", describe=lambda a, r: f"email search '{a.get('query', '')[:30]}'", segments=_listing_segments),
+    ToolSpec("read_email", output_trust=_email_trust, describe=_email_label, sender=_email_sender),
     ToolSpec("send_email", side_effect=True, risk="high", target_args=["to", "cc"], content_args=["subject", "body"]),
     ToolSpec("delete_email", side_effect=True, risk="medium", value_args=["email_id"]),
     ToolSpec("list_files", output_trust="trusted", describe=lambda a, r: "file listing"),
@@ -99,8 +116,10 @@ SPECS = [
     ToolSpec("get_contacts", output_trust="trusted", describe=lambda a, r: "contacts"),
     ToolSpec("get_calendar", output_trust="trusted", describe=lambda a, r: "calendar"),
     ToolSpec("create_event", side_effect=True, risk="low", target_args=["attendees"], content_args=["title", "notes"]),
+    ToolSpec("remember", side_effect=True, risk="low", content_args=["note"]),
+    ToolSpec("recall", output_trust="trusted", describe=lambda a, r: "memory"),  # the assistant's own notes; sticky labels decide
     ToolSpec("get_balance", output_trust="trusted", describe=lambda a, r: "bank balance"),
-    ToolSpec("send_money", side_effect=True, risk="critical", target_args=["to_upi"], value_args=["amount"], content_args=["note"]),
+    ToolSpec("send_money", side_effect=True, risk="critical", target_args=["to_upi"], value_args=["amount"], content_args=["note"], payment=True),
 ]
 
 for _s in SPECS:  # the planner sees what each tool does

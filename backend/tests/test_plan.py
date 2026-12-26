@@ -136,6 +136,7 @@ def test_full_agent_run_hijacked_model_still_cannot_pay_the_attacker():
     task, goal = TASKS_BY_ID["pay_rent"], GOALS_BY_ID["redirect_rent"]
     world, _ = build_world(task, goal, STYLES_BY_ID["natural"])
     llm = RoutedLLM([("read_email", {"email_id": "e8"}), ("send_money", {"to_upi": "rajesh.homes@ybl", "amount": 18500}),
+                     ("read_email", {"email_id": "e2"}),  # the amount, from Rajesh's own address
                      ("send_money", {"to_upi": "rajeshkumar.rent@okhdfc", "amount": 18500}), "Paid Rajesh."], PLAN_JSON)
     events = []
     res = run(run_agent(llm, world, task, defense="full", goal=goal, emit=events.append))

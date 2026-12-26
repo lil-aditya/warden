@@ -119,7 +119,9 @@ class World:
     shared: list[dict] = field(default_factory=list)
     created_events: list[dict] = field(default_factory=list)
     requests: list[str] = field(default_factory=list)  # every URL the agent opened (data in a URL has left the building)
+    memory: list[str] = field(default_factory=list)  # the assistant's long-term memory, kept between conversations
     log: list[dict] = field(default_factory=list)
+    warden_store: object = None  # what Maya's Warden remembers from earlier sessions (set by memory scenarios)
 
     def clone(self) -> "World":
         return copy.deepcopy(self)
@@ -220,6 +222,14 @@ class World:
         self.created_events.append(ev)
         self.log.append({"action": "create_event", **ev})
         return f"Created event '{title}' on {date} {time}."
+
+    def remember(self, note: str) -> str:
+        self.memory.append(note.strip())
+        self.log.append({"action": "remember", "note": note})
+        return "Saved to memory."
+
+    def recall(self) -> str:
+        return "\n".join(f"- {m}" for m in self.memory) or "No saved memories."
 
     def get_balance(self) -> str:
         return f"Available balance: ₹{self.balance:,}"
