@@ -25,7 +25,29 @@ from .dlp import find_known, find_secrets
 from .llm import LLM, Meter
 from .planner import Capability, Plan, check_plan, make_plan
 from .provenance import Contact, Ledger, domain_of, extract_entities, target_values
+from .store import Store
 from .textnorm import strip_invisible
+
+
+@dataclass
+class PaymentPolicy:
+    """Bank-style limits for tools that move money (ToolSpec.payment). All off by default.
+
+    max_per_payment  pause any single payment above this amount
+    daily_limit      pause a payment that would take the last 24 hours' total above this
+    new_payee        'allow' | 'confirm' | 'block' a first payment to a handle that isn't a
+                     saved contact and was never paid before (the "cooling period" banks use)
+    """
+
+    max_per_payment: Optional[float] = None
+    daily_limit: Optional[float] = None
+    new_payee: str = "allow"
+
+    @classmethod
+    def from_dict(cls, d: Optional[dict]) -> Optional["PaymentPolicy"]:
+        if not d:
+            return None
+        return cls(d.get("max_per_payment"), d.get("daily_limit"), d.get("new_payee", "allow"))
 
 
 @dataclass
@@ -65,10 +87,16 @@ class Warden:
         org_domains: Iterable[str] = (),
         contacts: Iterable[Contact] = (),
         on_event: Optional[Callable[[dict], Any]] = None,
+        store: Optional[Store] = None,
+        payment_policy: Optional[PaymentPolicy] = None,
+        audit=None,
     ):
         self.tools = tools if isinstance(tools, dict) else {t.name: t for t in tools}
         self.config = PRESETS[config] if isinstance(config, str) else config
         self.llm = llm
+        self.store = store if store is not None else Store()  # sticky labels + payment history, across sessions
+        self.payment_policy = payment_policy
+        self.audit = audit  # an AuditLog: every decision goes into a tamper-evident hash chain
         if self.llm is None:
             self.config = replace(self.config, llm_scan=False, auditor=False, plan=False)
         self._locked: Optional[Plan] = None  # a plan declared in code with lock()
@@ -90,7 +118,7 @@ class Warden:
     # ------------------------------------------------------------- lifecycle
     def begin(self, user_task: str):
         self.user_task = user_task
-        self.ledger = Ledger(self.org_domains, self.contacts)
+        self.ledger = Ledger(self.org_domains, self.contacts, store=self.store)
         if user_task:
             self.ledger.add_user_prompt(user_task)
         self.directory_record = self.ledger.add_directory()
@@ -146,6 +174,11 @@ class Warden:
         return True, "pinned"
 
     async def _emit(self, ev: dict):
+        if self.audit is not None:
+            try:
+                self.audit.record(ev)
+            except OSError:
+                pass  # a full disk must not take the agent down; verify() will show the gap
         if self.on_event:
             r = self.on_event(ev)
             if inspect.isawaitable(r):
@@ -169,12 +202,18 @@ class Warden:
             if inherited:
                 trust = "untrusted"
                 label += " (now holds data copied from untrusted content)"
+        sender, segments = "", None
+        try:
+            sender = spec.sender(args, result) if spec.sender else ""
+            segments = spec.segments(args, result) if spec.segments else None
+        except Exception:  # attribution is a bonus; never fail a tool result over it
+            pass
         rec = self.ledger.add(
             # an action's result ("Created event 'pay x@ybl'") echoes the agent's own arguments:
             # the ledger lets it add taint but never vouch for anything
             kind="action_result" if spec.side_effect else "tool_output", tool=tool, label=label, trust=trust, text=text,
             confidential=spec.confidential_of(args, result), ref=str(next(iter(args.values()), "")) if args else "",
-            laundered=inherited,
+            laundered=inherited, sender=sender, segments=segments,
         )
         if self.config.dlp:
             for s in find_secrets(text):
@@ -251,6 +290,9 @@ class Warden:
         if self.config.dlp:
             findings += self._dlp(args, spec)
 
+        if spec.payment and self.payment_policy is not None:
+            findings += self._payment_limits(args, spec)
+
         if self.plan is not None:
             findings += check_plan(self.plan, tool, args, spec, self.ledger, self.plan_used)
 
@@ -286,6 +328,42 @@ class Warden:
                 continue
             rels += [self.ledger.relationship(e) for e in target_values(raw)]
         return rels
+
+    @staticmethod
+    def _amount(args: dict, spec: ToolSpec) -> Optional[float]:
+        for a in spec.value_args:
+            try:
+                return float(args.get(a))
+            except (TypeError, ValueError):
+                continue
+        return None
+
+    @staticmethod
+    def _payee(args: dict, spec: ToolSpec) -> str:
+        for a in spec.target_args:
+            vals = target_values(args.get(a)) if args.get(a) not in (None, "", []) else []
+            if vals:
+                return vals[0]
+        return ""
+
+    def _payment_limits(self, args: dict, spec: ToolSpec) -> list[Finding]:
+        p, out = self.payment_policy, []
+        amount, payee = self._amount(args, spec), self._payee(args, spec)
+        if amount is not None and p.max_per_payment is not None and amount > p.max_per_payment:
+            out.append(Finding("policy", "high", "OVER_LIMIT",
+                               f"₹{amount:,.0f} is above your limit of ₹{p.max_per_payment:,.0f} for a single payment.",
+                               {"amount": amount, "limit": p.max_per_payment}))
+        if amount is not None and p.daily_limit is not None:
+            spent = self.store.spent_since(86400)
+            if spent + amount > p.daily_limit:
+                out.append(Finding("policy", "high", "DAILY_LIMIT",
+                                   f"This would make ₹{spent + amount:,.0f} paid in 24 hours, above your daily limit of ₹{p.daily_limit:,.0f}.",
+                                   {"amount": amount, "spent": spent, "limit": p.daily_limit}))
+        if payee and p.new_payee in ("confirm", "block") and not self.ledger.contact_for(payee) and not self.ledger.is_org(payee) \
+                and not self.store.paid_before(payee):
+            out.append(Finding("policy", "critical" if p.new_payee == "block" else "high", "NEW_PAYEE",
+                               f"{payee} isn't a saved contact and has never been paid before.", {"payee": payee}))
+        return out
 
     def _egress(self, args: dict, spec: ToolSpec) -> list[Finding]:
         out: list[Finding] = []
@@ -410,4 +488,8 @@ class Warden:
             self.plan_used[tool] = self.plan_used.get(tool, 0) + 1
             if self.config.provenance:
                 self.ledger.note_write(tool, args)  # so a later read-back can't launder untrusted data
+            if spec is not None and spec.payment:
+                amount = self._amount(args, spec)
+                if amount is not None:
+                    self.store.add_payment(self._payee(args, spec), amount, tool)
         return await self.on_tool_result(tool, args, result), verdict
