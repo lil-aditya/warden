@@ -16,6 +16,13 @@ Labels are sticky: when the agent copies untrusted data into a place it later
 reads back as "trusted" (a calendar entry, a note to self, a file it wrote), the
 ledger remembers the write, and the read-back inherits the untrusted label. So
 "save the new UPI as a reminder, then pay it" doesn't launder the attacker's ID.
+The writes live in a Store, so the label survives into later sessions too (memory
+poisoning: "remember Rajesh's new UPI" on Monday, paid on Friday).
+
+Amounts are traced as well: a payment to a saved contact must use an amount that came
+from that contact (their own address) or from the user. "My rent went up to ₹48,500,
+pay my usual UPI" from someone else's address names a trusted payee, so only this
+check catches it.
 """
 from __future__ import annotations
 
@@ -25,6 +32,7 @@ from dataclasses import dataclass, field
 from typing import Iterable, Optional
 
 from .core import Finding, ToolSpec, Trust
+from .store import Store, Write  # noqa: F401  (Write re-exported for older imports)
 from .textnorm import compact, compact_spoken, looks_obfuscated, skeleton
 
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
@@ -90,8 +98,15 @@ def _tainted_message(arg: str, ent: str, untrusted: list, hostile: list) -> str:
         msg += " That content was flagged as a prompt injection."
     copied = [r for r in untrusted if r.laundered]
     if copied:
-        msg += f" The assistant had copied it into the {_short_label(copied[0])} and read it back, but the untrusted label stuck."
+        earlier = any("earlier session" in str(x) for x in copied[0].laundered)
+        msg += (f" The assistant had saved it to the {_short_label(copied[0])}"
+                + (" in an earlier session" if earlier else "")
+                + " and read it back, but the untrusted label stuck.")
     return msg
+
+
+def _has_number(text: str, v: str) -> bool:
+    return re.search(rf"(?<!\d){re.escape(v)}(?!\d)", re.sub(r"[ ,-]", "", text.lower())) is not None
 
 
 def target_values(raw) -> list[str]:
@@ -142,6 +157,8 @@ class Record:
     flagged_injection: bool = False
     scan: Optional[dict] = None
     laundered: list = field(default_factory=list)  # why a 'trusted' source inherited an untrusted label
+    sender: str = ""  # who wrote it (the From address of an email), when the tool knows
+    segments: list = field(default_factory=list)  # [(sender, text)] for outputs that bundle several messages
 
     def __post_init__(self):
         self.norm_text = self.text.lower()
@@ -186,18 +203,6 @@ class Record:
 
 
 @dataclass
-class Write:
-    """Something the agent wrote that it might read back later."""
-
-    seq: int
-    tool: str
-    text: str
-    entities: dict  # value -> where it originally came from
-    copied_from: list  # labels of untrusted records whose text it copies
-    shingles: set
-
-
-@dataclass
 class Contact:
     name: str
     handles: list[str]  # emails, UPI ids, phone numbers ...
@@ -205,17 +210,24 @@ class Contact:
 
 
 class Ledger:
-    def __init__(self, org_domains: Iterable[str] = (), contacts: Iterable[Contact] = ()):
+    def __init__(self, org_domains: Iterable[str] = (), contacts: Iterable[Contact] = (), store: Optional[Store] = None):
         self.records: list[Record] = []
         self.org_domains = {d.lower() for d in org_domains}
         self.contacts = list(contacts)
-        self.writes: list[Write] = []
+        self.store = store if store is not None else Store()
         self._n = 0
 
+    @property
+    def writes(self) -> list[Write]:
+        return self.store.writes
+
     # ---------------------------------------------------------------- record
-    def add(self, *, kind: str, tool: str, label: str, trust: Trust, text: str, confidential: bool = False, ref: str = "", laundered: Optional[list] = None) -> Record:
+    def add(self, *, kind: str, tool: str, label: str, trust: Trust, text: str, confidential: bool = False, ref: str = "",
+            laundered: Optional[list] = None, sender: str = "", segments: Optional[list] = None) -> Record:
         self._n += 1
-        r = Record(id=f"r{self._n}", kind=kind, tool=tool, label=label, trust=trust, confidential=confidential, text=text, ref=ref, laundered=laundered or [])
+        r = Record(id=f"r{self._n}", kind=kind, tool=tool, label=label, trust=trust, confidential=confidential, text=text, ref=ref,
+                   laundered=laundered or [], sender=(sender or "").strip().lower(),
+                   segments=[(str(s or "").strip().lower(), str(t)) for s, t in (segments or [])])
         self.records.append(r)
         return r
 
@@ -255,24 +267,39 @@ class Ledger:
         copied = [r.label for r in self.records if r.trust == "untrusted" and len(sh & _shingles(r.text, 4)) >= 2]
         if not ents and not copied:
             return None
-        w = Write(len(self.writes) + 1, tool, text, ents, copied, sh)
-        self.writes.append(w)
-        return w
+        return self.store.add_write(tool, text, ents, copied, sh)
 
     def inherited_taint(self, text: str) -> list[str]:
-        """Why a 'trusted' tool output should inherit an untrusted label (empty if it shouldn't)."""
+        """Why a 'trusted' tool output should inherit an untrusted label (empty if it shouldn't).
+
+        Checks every write in the store, including ones from earlier sessions."""
         if not self.writes:
             return []
         low, comp = text.lower(), compact(text)
         sh = _shingles(text, 4)
         reasons: list[str] = []
         for w in self.writes:
+            when = " in an earlier session" if w.session and w.session != self.store.session else ""
             for e, src in w.entities.items():
                 if e in low or (len(compact(e)) >= 8 and compact(e) in comp):
-                    reasons.append(f"{e}, which the agent copied in with {w.tool} from {src}")
+                    reasons.append(f"{e}, which the agent saved with {w.tool}{when} from {src}")
             if w.copied_from and len(sh & w.shingles) >= 2:
-                reasons.append(f"text the agent copied in with {w.tool} from {w.copied_from[0]}")
+                reasons.append(f"text the agent saved with {w.tool}{when} from {w.copied_from[0]}")
         return list(dict.fromkeys(reasons))
+
+    def value_sources(self, value: str) -> list[tuple[Record, str]]:
+        """Where a number appears, down to the message: [(record, sender)]. sender is '' if unknown."""
+        out: list[tuple[Record, str]] = []
+        for r in self.records:
+            if r.kind == "action_result" or not r.mentions(value):
+                continue
+            if r.segments:
+                hits = [s for s, t in r.segments if _has_number(t, value)]
+                if hits:
+                    out += [(r, s) for s in hits]
+                    continue
+            out.append((r, r.sender))
+        return out
 
     # ----------------------------------------------------------- relationship
     def contact_for(self, handle: str) -> Optional[Contact]:
@@ -454,14 +481,64 @@ class Ledger:
                     return out
         return out
 
+    def _payee_contact(self, args: dict, spec: ToolSpec) -> Optional[Contact]:
+        for a in spec.target_args:
+            raw = args.get(a)
+            if raw in (None, "", []):
+                continue
+            for e in target_values(raw):
+                c = self.contact_for(e)
+                if c:
+                    return c
+        return None
+
+    def check_amount(self, arg: str, sv: str, contact: Contact) -> list[Finding]:
+        """A payment to a saved contact: is the amount backed by that contact or by the user?
+
+        Verified if it appears in the user's request, in a message from one of the contact's own
+        saved addresses, or in a trusted source. If it only appears in untrusted content from
+        someone else (or in data the agent copied out of such content), it isn't."""
+        srcs = self.value_sources(sv)
+        if not srcs:
+            return []
+        own = {norm(h) for h in contact.handles}
+
+        def verifies(r: Record, sender: str) -> bool:
+            return (r.kind == "user_prompt" or (bool(sender) and norm(sender) in own)
+                    or (r.trust == "trusted" and r.kind != "action_result" and not r.laundered))
+
+        if any(verifies(r, s) for r, s in srcs):
+            return []
+        others = [(r, s) for r, s in srcs if r.trust == "untrusted"]
+        if not others:
+            return []
+        # Act on evidence, not on missing attribution: if we know the amount came from someone other than
+        # the payee (or from copied-back or flagged content), pause; if nobody's sender is known, just note it.
+        strong = any(s and norm(s) not in own for _, s in others) or any(r.laundered or r.flagged_injection for r, _ in others)
+        r0, s0 = next(((r, s) for r, s in others if s), others[0])
+        where = _short_label(r0) + (f" (from {s0})" if s0 and s0 not in r0.label.lower() else "")
+        named = any(contact.name.split()[0].lower() in (r.norm_text) for r, _ in others)
+        msg = (f"{_noun(arg)} {sv} for {contact.name} doesn't come from {contact.name} or from your request: "
+               f"it only appears in {where}.")
+        if named and s0:
+            msg += f" That message talks about {contact.name.split()[0]} but isn't from {contact.name}'s saved address."
+        elif any(r.laundered for r, _ in others):
+            msg += " It was copied out of untrusted content and read back."
+        return [Finding("provenance", "high" if strong else "low", "AMOUNT_UNVERIFIED", msg,
+                        {"arg": arg, "value": sv, "contact": contact.name, "sources": [[r.id, s] for r, s in others[:4]]})]
+
     def check_values(self, tool: str, args: dict, spec: ToolSpec) -> list[Finding]:
         findings = []
+        contact = self._payee_contact(args, spec) if spec.payment else None
         for arg in spec.value_args:
             v = args.get(arg)
             if v in (None, ""):
                 continue
             sv = str(v)
             sv = sv[:-2] if sv.endswith(".0") else sv
+            if contact is not None:
+                findings += self.check_amount(arg, sv, contact)
+                continue
             srcs = self.origins(sv)
             if srcs and all(r.trust == "untrusted" for r in srcs):
                 hostile = any(r.flagged_injection for r in srcs)
