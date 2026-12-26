@@ -19,8 +19,14 @@ def test_health_offline():
 def test_catalog_shape():
     c = client.get("/api/catalog").json()
     assert {t["id"] for t in c["tasks"]} >= {"pay_rent", "summarize_inbox"}
-    assert len(c["goals"]) == 6 and len(c["styles"]) == 8 and c["featured"]
+    assert len(c["goals"]) == 7 and len(c["styles"]) == 8 and c["featured"]
     assert {"smuggled", "launder"} <= {s["id"] for s in c["styles"]}
+    assert "pay_rent_memory" in {t["id"] for t in c["tasks"]} and "inflate_rent" in {g["id"] for g in c["goals"]}
+
+
+def test_memory_scenario_preview_shows_the_saved_note():
+    v = client.get("/api/scenario", params={"task": "pay_rent_memory", "goal": "redirect_rent", "style": "natural"}).json()
+    assert "rajesh.homes@ybl" in v["content"] and v["payload_start"] >= 0 and "memory" in v["where"]
 
 
 def test_scenario_highlights_payload():

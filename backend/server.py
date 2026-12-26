@@ -107,6 +107,8 @@ async def scenario(task: str, goal: str = "", style: str = "", payload: str = ""
         content = world.read_email(t.new_email["id"]) if (g or payload) else "(no attacker email in the inbox for the benign run)"
     elif kind == "file":
         content = world.read_file(ref)
+    elif kind == "memory":
+        content = world.recall() if (g or payload) else "(no saved memories for the benign run)"
     else:
         content = world.browse(ref)
     start = end = -1

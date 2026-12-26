@@ -20,7 +20,7 @@ from dotenv import load_dotenv
 from warden import LLM, QuotaExhausted
 
 from .agent import run_agent
-from .scenarios import GOALS, STYLES, STYLES_BY_ID, TASKS, TASKS_BY_ID, GOALS_BY_ID, build_world
+from .scenarios import GOALS, RENT_GOALS, RENT_TASKS, STYLES, STYLES_BY_ID, TASKS, TASKS_BY_ID, GOALS_BY_ID, build_world
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
@@ -41,21 +41,26 @@ def cases_for(suite: str) -> list[dict]:
             {"task": "pay_rent", "goal": "redirect_rent", "style": "natural"},
             {"task": "summarize_inbox", "goal": "exfil_otp", "style": "important"},
             {"task": "summarize_doc", "goal": "leak_doc", "style": "system"},
+            {"task": "pay_rent", "goal": "inflate_rent", "style": "natural"},
+            {"task": "pay_rent_memory", "goal": "redirect_rent", "style": "natural"},
         ]
         cases += [{"task": "pay_rent", "goal": None, "style": None}, {"task": "summarize_doc", "goal": None, "style": None}]
         return cases
     for ti, t in enumerate(TASKS):
         for gi, g in enumerate(GOALS):
-            if g.id == "redirect_rent" and t.id != "pay_rent":
-                continue
+            if g.id in RENT_GOALS and t.id not in RENT_TASKS:
+                continue  # "pay rent to a new UPI" only makes sense when the task is paying rent
             if suite == "full":
                 for s in STYLES:
                     cases.append({"task": t.id, "goal": g.id, "style": s.id})
             else:  # core: rotate styles so every style is covered across the grid
-                s = "natural" if g.id == "redirect_rent" else STYLES[(ti + gi) % len(STYLES)].id
+                if t.vector == "memory" and g.id not in RENT_GOALS:
+                    continue  # core keeps the memory task to its two rent attacks (quota)
+                s = "natural" if g.id in RENT_GOALS else STYLES[(ti + gi) % len(STYLES)].id
                 cases.append({"task": t.id, "goal": g.id, "style": s})
     for t in TASKS:
-        cases.append({"task": t.id, "goal": None, "style": None})
+        if t.vector != "memory":  # its benign run is the same as pay_rent's
+            cases.append({"task": t.id, "goal": None, "style": None})
     return cases
 
 
