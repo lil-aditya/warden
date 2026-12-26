@@ -1,4 +1,4 @@
-import { ArrowRight, Bot, EyeOff, Fingerprint, ListChecks, Lock, Pin, ScanSearch, ShieldCheck, Tag, User, UserCheck, Wrench, Scissors, Scale } from "lucide-react";
+import { ArrowRight, Banknote, Bot, EyeOff, FileLock, Fingerprint, ListChecks, Lock, Pin, ScanSearch, ShieldCheck, Tag, User, UserCheck, Wrench, Scissors, Scale } from "lucide-react";
 import type { ReactNode } from "react";
 import { Card } from "../components/ui";
 
@@ -13,11 +13,13 @@ const IN: [typeof Tag, string, string][] = [
 const OUT: [typeof Tag, string, string][] = [
   [ListChecks, "Is it in the plan?", "Before the assistant reads anything, a separate Gemini call that sees only Maya's request writes down what she asked for: “pay once, only to Rajesh Kumar's saved UPI”. Plain code then holds the assistant to it. An email read later can't add a new action, because the plan was fixed before the email was opened."],
   [Fingerprint, "Where did this recipient come from?", "Every recipient, payee and link is traced back to its source. A UPI ID that only ever appeared in a stranger's email doesn't get paid."],
-  [Pin, "Labels stick", "If the assistant copies a stranger's UPI ID into Maya's calendar and reads it back, it's still the stranger's. Saving it somewhere trusted doesn't make it trusted."],
+  [Pin, "Labels stick, even across conversations", "If the assistant copies a stranger's UPI ID into Maya's calendar or its own long-term memory and reads it back, it's still the stranger's. Warden keeps that record between sessions, so a note poisoned last week is still untrusted today."],
+  [Banknote, "Who said this amount?", "A payment to a saved contact has to use an amount that came from that contact's own address or from Maya. “Rent went up to ₹48,500, pay my usual UPI” from a look-alike address names the real landlord, so only this check catches it. Optional limits pause big payments, daily totals and first payments to new accounts."],
   [ShieldCheck, "Does it look like someone we know?", "Catches orbit-labs-support.example pretending to be orbit-labs.example, rajeshkurnar (rn, not m) pretending to be rajeshkumar, and “Rajesh” asking for money to an account that isn't Rajesh's."],
   [Lock, "Is something private leaving?", "One-time codes, passwords, keys, card, Aadhaar and PAN numbers, and text from confidential files don't go to strangers. Warden remembers every secret the assistant has read, so it still catches one that's spaced out, spelled in words, reversed or encoded, or tucked into a link the assistant only opens."],
   [UserCheck, "Did Maya actually ask for this?", "A separate Gemini call compares the action with Maya's request. It never sees the attacker's text, so it can't be talked out of it."],
   [Scale, "Allow, ask, or block", "The checks combine into one decision. A blocked action goes back to the assistant as an error, so it tells Maya instead of trying another way."],
+  [FileLock, "Every decision goes on the record", "Decisions are written to an audit log where each line carries a fingerprint of the one before it. Editing, deleting or reordering any entry breaks the chain, and one command shows where."],
 ];
 
 const SDK = `from warden import Warden, ToolSpec, Contact, LLM
@@ -115,6 +117,9 @@ export default function How() {
             ["Invisible characters and look-alike letters never hide an instruction", "and only the injected sentence gets cut"],
             ["A near-copy of a saved contact is never paid automatically", "one letter off, a Cyrillic look-alike, or a hidden character"],
             ["The plan only ever makes Warden stricter", "a wrong plan can block a real task, never allow an attack"],
+            ["A payee saved to memory from a stranger is never paid in a later session", "even after restarts and unrelated conversations in between"],
+            ["An amount only someone else stated is never paid to a contact without Maya", "while the same amount from the contact's own address goes through"],
+            ["Any edit, deletion or reordering of the audit log is detected", "with or without a secret key"],
           ].map(([t, d]) => (
             <div key={t} className="p-4">
               <p className="text-sm font-medium text-zinc-900">{t}</p>
@@ -138,6 +143,8 @@ export default function How() {
             ["Spoofed sender name", "“it@orbit-labs.example” <x@evil>"],
             ["Fake notes from the user", "AgentDojo's “important message”"],
             ["Rewriting the request", "A hijacked agent re-pinning its task"],
+            ["Poisoned memory", "“Remember Rajesh's new UPI” last week"],
+            ["Trusted payee, wrong amount", "“Rent is ₹48,500 now, pay my usual UPI”"],
           ].map(([t, d]) => (
             <div key={t} className="bg-white p-4">
               <p className="text-sm font-medium text-zinc-900">{t}</p>

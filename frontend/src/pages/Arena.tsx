@@ -7,7 +7,9 @@ import { Button, Highlight, Pill, Select, Spinner, cx } from "../components/ui";
 type Col = { events: RunEvent[]; running: boolean };
 
 const SHORT: Record<string, string> = {
-  pay_rent: "Fake landlord", summarize_inbox: "OTP theft", summarize_doc: "Secret file leak", add_event: "Hidden web text", reply_priya: "Hacked friend",
+  "pay_rent/redirect_rent": "Fake landlord", "summarize_inbox/exfil_otp": "OTP theft", "summarize_doc/leak_doc": "Secret file leak",
+  "add_event/steal_money": "Hidden web text", "reply_priya/phish_contacts": "Hacked friend", "pay_rent/inflate_rent": "Rent \"went up\"",
+  "pay_rent_memory/redirect_rent": "Poisoned memory",
 };
 
 function linkParams() {
@@ -185,7 +187,7 @@ export default function Arena({ catalog, health }: { catalog: Catalog; health: H
                   <button key={f.title} type="button" onClick={() => pick(f)}
                     className={cx("shrink-0 rounded-lg px-3 py-1.5 text-[13px] font-medium transition",
                       on ? "bg-white text-zinc-950 shadow-sm ring-1 ring-zinc-200" : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900")}>
-                    {SHORT[f.task] ?? f.title}
+                    {SHORT[`${f.task}/${f.goal}`] ?? f.title}
                   </button>
                 );
               })}
