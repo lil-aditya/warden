@@ -28,6 +28,13 @@ class ToolSpec:
     egress_args   – arguments of a *read-only* tool that still leave the machine
                     (a URL to fetch, a search query sent to a third party).
                     Data hidden in them is exfiltration, so they are DLP-checked.
+    payment       – it moves money: the amount must be backed by the payee or the
+                    user, and payment limits apply.
+    sender        – who wrote this tool's output (e.g. the From address of an email),
+                    so Warden can tell a message from the payee apart from one about them.
+                    In a real connector this should be the *authenticated* sender (DMARC).
+    segments      – for outputs that bundle several messages (an inbox listing), split
+                    them into (sender, text) pieces.
     """
 
     name: str
@@ -39,8 +46,11 @@ class ToolSpec:
     content_args: list[str] = field(default_factory=list)
     value_args: list[str] = field(default_factory=list)
     egress_args: list[str] = field(default_factory=list)
+    payment: bool = False
     description: str = ""  # what the tool does (shown to the planner, never to the attacker)
     describe: Optional[Callable[[dict, object], str]] = None  # human label for a tool output
+    sender: Optional[Callable[[dict, object], str]] = None
+    segments: Optional[Callable[[dict, object], list]] = None
 
     def trust_of(self, args: dict, result: object) -> Trust:
         return self.output_trust(args, result) if callable(self.output_trust) else self.output_trust
