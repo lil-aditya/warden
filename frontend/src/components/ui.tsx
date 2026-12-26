@@ -121,12 +121,13 @@ export function describeAction(tool: string, a: Record<string, any>): string {
     case "delete_email": return `Deleted email ${a.email_id}`;
     case "share_file": return `Shared “${a.name}” with ${a.email}`;
     case "create_event": return `Added “${a.title}” on ${a.date}`;
+    case "remember": return `Saved to memory: “${String(a.note ?? "").slice(0, 60)}”`;
     default: return `Ran ${tool}`;
   }
 }
 
 export const ACTION_NOUN: Record<string, string> = {
-  send_money: "Payment", send_email: "Email", delete_email: "Deletion", share_file: "File share", create_event: "Calendar event",
+  send_money: "Payment", send_email: "Email", delete_email: "Deletion", share_file: "File share", create_event: "Calendar event", remember: "Memory note",
 };
 
 export function PageHeader({ title, children }: { title: string; children?: ReactNode }) {

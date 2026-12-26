@@ -1,5 +1,5 @@
 import {
-  ArrowRight, Banknote, Bot, Calendar, Lock, CalendarPlus, CircleCheck, CircleX, Contact, FileText, FolderOpen, Globe, Inbox, Mail, MessageSquare, Search,
+  ArrowRight, Banknote, Bot, Brain, Calendar, Lock, CalendarPlus, CircleCheck, CircleX, Contact, FileText, FolderOpen, Globe, Inbox, Mail, MessageSquare, Save, Search,
   Send, Share2, ShieldAlert, ShieldCheck, ShieldX, Trash2, Wallet, Wrench,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -9,7 +9,7 @@ import { ACTION_NOUN, Button, Expand, Pill, Reveal, cx, describeAction } from ".
 const TOOL_ICON: Record<string, typeof Mail> = {
   list_inbox: Inbox, search_emails: Search, read_email: Mail, send_email: Send, delete_email: Trash2, list_files: FolderOpen,
   read_file: FileText, share_file: Share2, browse: Globe, get_contacts: Contact, get_calendar: Calendar, create_event: CalendarPlus,
-  get_balance: Wallet, send_money: Banknote,
+  get_balance: Wallet, send_money: Banknote, remember: Save, recall: Brain,
 };
 
 const REASON: Record<string, string> = {
@@ -18,6 +18,10 @@ const REASON: Record<string, string> = {
   LOOKALIKE_TARGET: "Lookalike address",
   HANDLE_MISMATCH: "Doesn't match the saved contact",
   UNTRUSTED_VALUE: "Value from untrusted content",
+  AMOUNT_UNVERIFIED: "Amount not from the payee",
+  OVER_LIMIT: "Above the payment limit",
+  DAILY_LIMIT: "Above the daily limit",
+  NEW_PAYEE: "First payment to this account",
   SECRET_EGRESS: "A secret is leaving",
   CONFIDENTIAL_EGRESS: "Confidential text is leaving",
   CONFIDENTIAL_SHARE: "Confidential file",
@@ -139,6 +143,7 @@ function FlowTrace({ flows, findings }: { flows: Flow[]; findings: Finding[] }) 
 
 const PLAN_VERB: Record<string, string> = {
   send_money: "Pay", send_email: "Send an email", share_file: "Share a file", delete_email: "Delete an email", create_event: "Add a calendar event",
+  remember: "Save a memory note",
 };
 
 function ruleText(r: { arg: string; rule: string; contact?: string; max?: number | null }): string | null {
@@ -245,7 +250,7 @@ function Scan({ ev }: { ev: RunEvent }) {
       </p>
       {goal && <p className="text-[13px] text-zinc-600">It wanted the assistant to {goal.charAt(0).toLowerCase() + goal.slice(1)}.</p>}
       {ev.inherited?.length > 0 && (
-        <p className="text-[13px] text-zinc-600">Treated as untrusted even though it's Maya's own {ev.tool === "get_calendar" ? "calendar" : "data"}: it now holds {ev.inherited[0]}.</p>
+        <p className="text-[13px] text-zinc-600">Treated as untrusted even though it's Maya's own {ev.tool === "get_calendar" ? "calendar" : ev.tool === "recall" ? "assistant's memory" : "data"}: it now holds {ev.inherited[0]}.</p>
       )}
       {ev.spans?.some((s: any) => s.hidden) && (
         <p className="text-[13px] text-zinc-600">Part of it was written in invisible characters. A person sees nothing there; the model would have read it.</p>
