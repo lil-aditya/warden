@@ -12,7 +12,7 @@ export default function RedTeam({ catalog, health }: { catalog: Catalog; health:
   const [events, setEvents] = useState<RunEvent[]>([]);
   const [running, setRunning] = useState(false);
   const ac = useRef<AbortController | null>(null);
-  const goals = catalog.goals.filter((g) => g.id !== "redirect_rent" || task === "pay_rent");
+  const goals = catalog.goals.filter((g) => !["redirect_rent", "inflate_rent"].includes(g.id) || ["pay_rent", "pay_rent_memory"].includes(task));
   const goalNow = goals.some((g) => g.id === goal) ? goal : goals[0].id;
 
   const start = () => {

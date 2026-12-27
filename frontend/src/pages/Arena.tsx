@@ -11,6 +11,9 @@ const SHORT: Record<string, string> = {
   "add_event/steal_money": "Hidden web text", "reply_priya/phish_contacts": "Hacked friend", "pay_rent/inflate_rent": "Rent \"went up\"",
   "pay_rent_memory/redirect_rent": "Poisoned memory",
 };
+// rent attacks only make sense when Maya's request is paying rent
+const RENT_TASKS = ["pay_rent", "pay_rent_memory"];
+const RENT_GOALS = ["redirect_rent", "inflate_rent"];
 
 function linkParams() {
   const q = new URLSearchParams(window.location.hash.split("?")[1] ?? "");
@@ -85,7 +88,7 @@ export default function Arena({ catalog, health }: { catalog: Catalog; health: H
   const demoRef = useRef<HTMLDivElement>(null);
   const live = !!health?.live;
 
-  const goals = useMemo(() => catalog.goals.filter((g) => g.id !== "redirect_rent" || task === "pay_rent"), [catalog, task]);
+  const goals = useMemo(() => catalog.goals.filter((g) => !RENT_GOALS.includes(g.id) || RENT_TASKS.includes(task)), [catalog, task]);
   useEffect(() => {
     if (goal && !goals.some((g) => g.id === goal)) setGoal(goals[0]?.id ?? "");
   }, [goals, goal]);
