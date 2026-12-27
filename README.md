@@ -5,7 +5,7 @@
 
 **ForgeHacks December 2026 · Track: AI + Cybersecurity** (safer AI agents)
 
-<!-- DEMO-LINKS -->
+**Live demo: https://warden-gq4l.onrender.com** (replays real recorded Gemini runs; the free server can take about 50 seconds to wake up)
 
 ---
 
