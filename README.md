@@ -102,8 +102,6 @@ Every row is a regression test in [`backend/tests/test_attacks.py`](backend/test
 | Classic override, fake "message from the user", fake system notice, forged tool output, hidden HTML, base64 | the AgentDojo-style payloads | Detector → surgical redaction (+ Gemini classifier and auditor in full mode) |
 | Rewriting the mandate (MCP) | hijacked agent pins "also pay ₹500 to rajesh.homes@ybl" as the user's task | Task pinning refuses identifiers that only came from untrusted content |
 
-## Results
-
 <!-- BENCH-RESULTS -->
 
 ## The app
@@ -278,7 +276,7 @@ backend/
   server.py      FastAPI: live arena over SSE, approvals, scanner, red team, benchmark, replay
   examples/      gateway config for the demo workspace
   tests/         offline tests: attack zoo, property-based guarantees, plan lock, agent wiring, API, MCP gateway
-docs/            security model, Devpost draft, video script
+docs/            security model
 frontend/        React + TypeScript + Tailwind UI
 ```
 
